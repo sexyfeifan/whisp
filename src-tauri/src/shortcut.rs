@@ -8,10 +8,25 @@ pub static SHORTCUT_PROCESSING: AtomicBool = AtomicBool::new(false);
 static LAST_SHORTCUT_TIME: AtomicU64 = AtomicU64::new(0);
 const DEBOUNCE_MS: u64 = 500;
 
+pub fn supported() -> bool {
+    #[cfg(target_os = "linux")]
+    return !crate::paste::is_wayland() && std::env::var_os("DISPLAY").is_some();
+    #[cfg(not(target_os = "linux"))]
+    true
+}
+
+fn effective_shortcut(shortcut: &str) -> &str {
+    if cfg!(target_os = "linux") && shortcut.is_empty() {
+        "Ctrl+Alt+Space"
+    } else {
+        shortcut
+    }
+}
+
 /// Register the user-configurable global shortcut (secondary hotkey).
 pub fn register_shortcut(app_handle: &AppHandle, settings: &AppSettings) {
-    let shortcut_str = &settings.shortcut;
-    if shortcut_str.is_empty() {
+    let shortcut_str = effective_shortcut(&settings.shortcut);
+    if !supported() || shortcut_str.is_empty() {
         return; // No custom shortcut configured; native hotkey only
     }
     let shortcut: Shortcut = match shortcut_str.parse() {
@@ -62,18 +77,23 @@ pub fn register_shortcut(app_handle: &AppHandle, settings: &AppSettings) {
 
 /// Unregister old shortcut and register new one (called when settings change).
 pub fn re_register_shortcut(app_handle: &AppHandle, old_shortcut_str: &str, new_settings: &AppSettings) {
-    // Unregister old shortcut
-    if let Ok(old) = old_shortcut_str.parse::<Shortcut>() {
-        let _ = app_handle.global_shortcut().unregister(old);
-        log::info!("Unregistered old shortcut: {}", old_shortcut_str);
-    }
-    // Register new shortcut
+    unregister_shortcut(app_handle, old_shortcut_str);
     register_shortcut(app_handle, new_settings);
-    log::info!("Registered new shortcut: {}", new_settings.shortcut);
+}
+
+pub fn unregister_shortcut(app_handle: &AppHandle, shortcut: &str) {
+    if supported() {
+        if let Ok(shortcut) = effective_shortcut(shortcut).parse::<Shortcut>() {
+            let _ = app_handle.global_shortcut().unregister(shortcut);
+        }
+    }
 }
 
 /// Register Escape key handler (only while recording).
 pub fn register_escape(app_handle: &AppHandle) {
+    if !supported() {
+        return;
+    }
     let escape: Shortcut = match "Escape".parse() {
         Ok(s) => s,
         Err(_) => return,
@@ -94,6 +114,9 @@ pub fn register_escape(app_handle: &AppHandle) {
 
 /// Unregister Escape key handler (when recording stops).
 pub fn unregister_escape(app_handle: &AppHandle) {
+    if !supported() {
+        return;
+    }
     if let Ok(escape) = "Escape".parse::<Shortcut>() {
         let _ = app_handle.global_shortcut().unregister(escape);
     }
@@ -102,6 +125,9 @@ pub fn unregister_escape(app_handle: &AppHandle) {
 /// Register the global record hotkey (separate from user shortcut).
 /// This hotkey can start/stop recording from ANY application.
 pub fn register_global_record_hotkey(app_handle: &AppHandle, hotkey_str: &str) -> Result<(), String> {
+    if !supported() {
+        return Err("Global shortcuts are unavailable in this desktop session.".into());
+    }
     if hotkey_str.is_empty() {
         return Ok(()); // Nothing to register
     }
@@ -138,7 +164,7 @@ pub fn register_global_record_hotkey(app_handle: &AppHandle, hotkey_str: &str) -
 
 /// Unregister the global record hotkey.
 pub fn unregister_global_record_hotkey(app_handle: &AppHandle, hotkey_str: &str) {
-    if hotkey_str.is_empty() {
+    if !supported() || hotkey_str.is_empty() {
         return;
     }
     if let Ok(shortcut) = hotkey_str.parse::<Shortcut>() {

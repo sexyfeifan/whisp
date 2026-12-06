@@ -6,8 +6,9 @@ export type StatusFilter = "all" | "success" | "failed";
 export type UiLanguage = AppSettings["ui_language"];
 
 export const isMac = navigator.userAgent.includes("Mac");
+export const isLinux = navigator.userAgent.includes("Linux");
 export const modKey = isMac ? "⌘" : "Ctrl";
-export const defaultHotkey = isMac ? "Right ⌘" : "Right Ctrl";
+export const defaultHotkey = isMac ? "Right ⌘" : isLinux ? "Ctrl+Alt+Space" : "Right Ctrl";
 export const defaultApiBaseUrl = "https://api.openai.com/v1";
 
 export const localeMap: Record<UiLanguage, string> = {

@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { Keyboard, Settings as SettingsIcon, Download, Check, ExternalLink, X, FileText } from "lucide-react";
+import { Keyboard, Settings as SettingsIcon, Download, Check, ExternalLink, X, FileText, FolderSync } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -24,6 +24,68 @@ const permissionSettingsError: Record<UiLanguage, string> = {
   ja: "システム設定を開けませんでした。「プライバシーとセキュリティ」で該当する権限を開いてください。",
   ko: "시스템 설정을 열 수 없습니다. 개인정보 보호 및 보안에서 해당 권한을 여세요.",
 };
+
+function HistorySyncSettings({ settings, updateSettings, persistSettings, m }: AppState) {
+  const [working, setWorking] = useState(false);
+  const [lastSync, setLastSync] = useState<number | null>(null);
+  const [status, setStatus] = useState<{ message: string; error: boolean } | null>(null);
+  const directory = settings?.sync_dir ?? "";
+
+  useEffect(() => {
+    let active = true;
+    void invoke<number | null>("get_sync_status").then((timestamp) => {
+      if (active) setLastSync(timestamp);
+    }).catch(console.error);
+    return () => { active = false; };
+  }, []);
+
+  async function syncNow() {
+    setWorking(true);
+    setStatus(null);
+    try {
+      if (!await persistSettings({ sync_dir: directory.trim() })) return;
+      const result = await invoke<{ exported: number; imported: number; sync_timestamp: number }>("trigger_sync");
+      setLastSync(result.sync_timestamp);
+      setStatus({
+        message: m.historySyncResult.replace("{sent}", String(result.exported)).replace("{received}", String(result.imported)),
+        error: false,
+      });
+    } catch (error) {
+      setStatus({ message: String(error), error: true });
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  return (
+    <SettingsSection icon={<FolderSync size={14} />} title={m.historySync} description={m.historySyncDescription}>
+      <label className="block space-y-1.5 text-sm">
+        <span>{m.historySyncDirectory}</span>
+        <Input value={directory} disabled={working} placeholder="~/Dropbox/Whisp"
+          onChange={(event) => {
+            updateSettings({ sync_dir: event.target.value });
+            setLastSync(null);
+            setStatus(null);
+          }} />
+      </label>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button variant="secondary" size="sm" disabled={working || !directory.trim()} onClick={() => void syncNow()}>
+          {working ? m.historySyncWorking : m.historySyncNow}
+        </Button>
+        {lastSync !== null && (
+          <span className="text-xs text-[hsl(var(--steel))]">
+            {m.historySyncLast.replace("{time}", new Date(lastSync * 1000).toLocaleString())}
+          </span>
+        )}
+      </div>
+      {status && (
+        <p role={status.error ? "alert" : "status"} className={status.error ? "text-xs text-[hsl(var(--destructive))]" : "text-xs"}>
+          {status.message}
+        </p>
+      )}
+    </SettingsSection>
+  );
+}
 
 function SettingsAppContent(app: AppState) {
   const {
@@ -77,8 +139,12 @@ function SettingsAppContent(app: AppState) {
           </div>
           <div>
             <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.shortcut}</label>
-            <ShortcutInput shortcut={settings.shortcut} onCapture={(shortcut) => updateSettings({ shortcut })} invalidModifierText={m.invalidModifier} promptText={m.pressShortcut} />
-            {settings.shortcut && (
+            {app.globalShortcutsSupported ? (
+              <ShortcutInput shortcut={settings.shortcut} onCapture={(shortcut) => updateSettings({ shortcut })} invalidModifierText={m.invalidModifier} promptText={m.pressShortcut} />
+            ) : (
+              <p className="text-xs text-[hsl(var(--steel))]">{m.manualRecordingHint}</p>
+            )}
+            {app.globalShortcutsSupported && settings.shortcut && (
               <button onClick={() => updateSettings({ shortcut: "" })} className="text-xs mt-1" style={{ color: "hsl(var(--primary))" }}>{m.resetToDefault}</button>
             )}
             {shortcutConflictMsg && (
@@ -189,14 +255,14 @@ function SettingsAppContent(app: AppState) {
                 </details>
               )}
               <div className="flex flex-wrap gap-1.5">
-                <Button
+                {updateInfo.installInApp && <Button
                   variant="primary"
                   size="sm"
-                  onClick={() => downloadAndInstall()}
+                  onClick={downloadAndInstall}
                   disabled={downloading}
                 >
                   {downloading ? (downloadMsg || m.checkingUpdates) : `${m.downloadUpdate} v${updateInfo.latestVersion}`}
-                </Button>
+                </Button>}
                 {downloadMsg && !downloading && (
                   <div className="w-full text-xs mt-1 p-2 rounded-lg" style={{ background: downloadMsg.startsWith(m.downloadFailed) || downloadMsg === m.noDownloadableAsset ? "hsl(var(--destructive) / 0.1)" : "hsl(var(--success) / 0.1)", color: downloadMsg.startsWith(m.downloadFailed) || downloadMsg === m.noDownloadableAsset ? "hsl(var(--destructive))" : "hsl(var(--success))" }}>
                     {downloadMsg}
@@ -258,6 +324,8 @@ function SettingsAppContent(app: AppState) {
             </Button>
           </div>
         </SettingsSection>
+
+        <HistorySyncSettings {...app} />
 
         <SettingsSection icon={<FileText size={18} className="text-[hsl(var(--primary))]" />} title={m.vocabulary} description={m.vocabularyDesc}>
           <div className="space-y-3">

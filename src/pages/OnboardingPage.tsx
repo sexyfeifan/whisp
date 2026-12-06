@@ -389,7 +389,11 @@ export function OnboardingPage(app: AppState) {
                     <span className="text-sm font-medium">{m.onboardingStep4}</span>
                   </div>
                   <motion.div initial={{ y: 10, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.1 }}>
-                    <ShortcutInput shortcut={settings.shortcut} onCapture={(shortcut) => updateSettings({ shortcut })} invalidModifierText={m.invalidModifier} promptText={m.pressShortcut} />
+                    {app.globalShortcutsSupported ? (
+                      <ShortcutInput shortcut={settings.shortcut} onCapture={(shortcut) => updateSettings({ shortcut })} invalidModifierText={m.invalidModifier} promptText={m.pressShortcut} />
+                    ) : (
+                      <p className="text-xs text-[hsl(var(--steel))]">{m.manualRecordingHint}</p>
+                    )}
                   </motion.div>
                 </motion.div>
               )}

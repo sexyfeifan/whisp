@@ -7,19 +7,6 @@ use crate::transcribe;
 
 const STREAMING_OVERLAP_MILLIS: usize = 500;
 
-/// Start recording with streaming transcription enabled.
-/// Uses the existing recording flow but enables chunk-level transcription.
-pub fn start_streaming_recording(app_handle: &AppHandle) -> Result<()> {
-    crate::toggle_recording(app_handle);
-    Ok(())
-}
-
-/// Stop recording and transcribe the full recording in the standard flow.
-pub fn stop_streaming_recording(app_handle: &AppHandle) -> Result<()> {
-    crate::toggle_recording(app_handle);
-    Ok(())
-}
-
 /// Configuration for real-time chunked streaming transcription.
 #[derive(Debug, Clone)]
 #[allow(dead_code)]

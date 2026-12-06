@@ -1,131 +1,85 @@
-use keyring::{Entry, Error as KeyringError};
+use keyring::Entry;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 const KEYCHAIN_SERVICE: &str = "com.whisp.desktop";
-const KEYCHAIN_ACCOUNT: &str = "api_key";
-const KEYCHAIN_SERVICE_POLISH: &str = "com.whisp.desktop.polish";
-const KEYCHAIN_ACCOUNT_POLISH: &str = "polish_api_key";
+const DEFAULT_ASR_URL: &str = "https://api.openai.com/v1";
+const DEFAULT_AUDIO_RETENTION_LIMIT: usize = 100;
+static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppSettings {
-    #[serde(default = "default_api_key")]
     pub api_key: String,
-    #[serde(default = "default_api_base_url")]
     pub api_base_url: String,
-    #[serde(default = "default_model")]
     pub model: String,
     /// Run both live subtitles and final dictation with the local Whisper model.
-    #[serde(default)]
     pub transcription_use_local_model: bool,
-    #[serde(default = "default_language")]
     pub language: String,
-    #[serde(default = "default_ui_language")]
     pub ui_language: String,
-    #[serde(default = "default_shortcut")]
     pub shortcut: String,
-    #[serde(default = "default_global_hotkey")]
     pub global_hotkey: String,
-    #[serde(default = "default_global_hotkey_enabled")]
     pub global_hotkey_enabled: bool,
-    #[serde(default = "default_sound_enabled")]
     pub sound_enabled: bool,
-    #[serde(default = "default_auto_paste_enabled")]
     pub auto_paste_enabled: bool,
-    #[serde(default = "default_save_audio_files")]
     pub save_audio_files: bool,
-    #[serde(default = "default_trim_silence_enabled")]
     pub trim_silence_enabled: bool,
-    #[serde(default = "default_request_timeout_sec")]
     pub request_timeout_sec: u64,
-    #[serde(default = "default_retry_count")]
     pub retry_count: u8,
-    #[serde(default = "default_paste_delay_ms")]
     pub paste_delay_ms: u64,
-    #[serde(default = "default_silence_timeout_sec")]
     pub silence_timeout_sec: u64,
-    #[serde(default)]
     pub overlay_x: Option<f64>,
-    #[serde(default)]
     pub overlay_y: Option<f64>,
-    #[serde(default = "default_launch_at_startup")]
     pub launch_at_startup: bool,
-    #[serde(default)]
     pub whisper_prompt: String,
-    #[serde(default = "default_silence_threshold")]
     pub silence_threshold: f64,
-    #[serde(default = "default_ai_polish_enabled")]
+    pub adaptive_silence_threshold: bool,
     pub ai_polish_enabled: bool,
-    #[serde(default)]
     pub ai_polish_api_key: String,
-    #[serde(default = "default_ai_polish_api_url")]
     pub ai_polish_api_url: String,
-    #[serde(default = "default_ai_polish_model")]
     pub ai_polish_model: String,
-    #[serde(default)]
     pub ai_polish_prompt: String,
-    #[serde(default)]
     pub whisper_config_json: String,
-    #[serde(default = "default_audio_retention_limit")]
     pub audio_retention_limit: usize,
-    #[serde(default)]
     pub custom_endpoints: Vec<CustomEndpoint>,
-    #[serde(default = "default_translation_target")]
     pub translation_target: String,
-    #[serde(default)]
     pub waveform_preview_enabled: bool,
     /// Custom vocabulary terms to prepend as whisper prompt context
-    #[serde(default)]
     pub vocabulary: Vec<String>,
-    #[serde(default)]
     pub vocabulary_enabled: bool,
     /// Vocabulary domain preset: "", "medical", "legal", "tech", "finance"
-    #[serde(default)]
     pub vocabulary_preset: String,
     /// Sync directory path (e.g., ~/Dropbox/Whisp-sync/)
-    #[serde(default)]
     pub sync_dir: String,
     /// Device name for sync identification
-    #[serde(default = "default_device_name")]
     pub device_name: String,
     /// AI summary model (default: gpt-4o-mini)
-    #[serde(default = "default_summary_model")]
     pub summary_model: String,
     /// AI summary enabled (default: true)
-    #[serde(default = "default_summary_enabled")]
     pub summary_enabled: bool,
-    /// Summary-specific API key (falls back to main api_key if empty)
-    #[serde(default)]
+    /// Summary-specific API key. The main key can be reused on the same origin.
     pub summary_api_key: String,
     /// Summary-specific API base URL (falls back to main api_base_url if empty)
-    #[serde(default)]
     pub summary_api_base_url: String,
     /// Enable real-time chunked streaming transcription (default: false)
-    #[serde(default)]
     pub streaming_enabled: bool,
     /// Streaming chunk duration in seconds (default: 3)
-    #[serde(default = "default_streaming_chunk_duration_secs")]
     pub streaming_chunk_duration_secs: u32,
     /// Use local Whisper model for streaming transcription (default: false)
-    #[serde(default)]
     pub streaming_use_local_model: bool,
     /// Speaker diarization enabled (default: false)
-    #[serde(default)]
     pub diarization_enabled: bool,
     /// Diarization API key (stored in keychain, disk fallback)
-    #[serde(default)]
     pub diarization_api_key: String,
     /// Diarization API base URL (default: https://api.pyannote.ai/v1)
-    #[serde(default = "default_diarization_api_base_url")]
     pub diarization_api_base_url: String,
     /// Expected number of speakers (0 = auto-detect)
-    #[serde(default)]
     pub diarization_num_speakers: u32,
     /// Overlay subtitle color style (default: "white-black")
-    #[serde(default = "default_overlay_subtitle_style")]
     pub overlay_subtitle_style: String,
     /// Auto-fallback to local Whisper when cloud API fails (default: true)
-    #[serde(default = "default_auto_fallback_to_local")]
     pub auto_fallback_to_local: bool,
 }
 
@@ -135,288 +89,181 @@ pub struct CustomEndpoint {
     pub url: String,
 }
 
-/// Stored on disk — no api_key field (stored in keychain instead)
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-struct DiskSettings {
-    #[serde(default = "default_api_base_url")]
-    pub api_base_url: String,
-    #[serde(default = "default_model")]
-    pub model: String,
-    #[serde(default)]
-    pub transcription_use_local_model: bool,
-    #[serde(default = "default_language")]
-    pub language: String,
-    #[serde(default = "default_ui_language")]
-    pub ui_language: String,
-    #[serde(default = "default_shortcut")]
-    pub shortcut: String,
-    #[serde(default = "default_global_hotkey")]
-    pub global_hotkey: String,
-    #[serde(default = "default_global_hotkey_enabled")]
-    pub global_hotkey_enabled: bool,
-    #[serde(default = "default_sound_enabled")]
-    pub sound_enabled: bool,
-    #[serde(default = "default_auto_paste_enabled")]
-    pub auto_paste_enabled: bool,
-    #[serde(default = "default_save_audio_files")]
-    pub save_audio_files: bool,
-    #[serde(default = "default_trim_silence_enabled")]
-    pub trim_silence_enabled: bool,
-    #[serde(default = "default_request_timeout_sec")]
-    pub request_timeout_sec: u64,
-    #[serde(default = "default_retry_count")]
-    pub retry_count: u8,
-    #[serde(default = "default_paste_delay_ms")]
-    pub paste_delay_ms: u64,
-    #[serde(default = "default_silence_timeout_sec")]
-    pub silence_timeout_sec: u64,
-    #[serde(default)]
-    pub overlay_x: Option<f64>,
-    #[serde(default)]
-    pub overlay_y: Option<f64>,
-    #[serde(default = "default_launch_at_startup")]
-    pub launch_at_startup: bool,
-    #[serde(default)]
-    pub whisper_prompt: String,
-    #[serde(default = "default_silence_threshold")]
-    pub silence_threshold: f64,
-    #[serde(default = "default_ai_polish_enabled")]
-    pub ai_polish_enabled: bool,
-    #[serde(default)]
-    pub ai_polish_api_key: String,
-    #[serde(default = "default_ai_polish_api_url")]
-    pub ai_polish_api_url: String,
-    #[serde(default = "default_ai_polish_model")]
-    pub ai_polish_model: String,
-    #[serde(default)]
-    pub ai_polish_prompt: String,
-    #[serde(default)]
-    pub whisper_config_json: String,
-    #[serde(default = "default_audio_retention_limit")]
-    pub audio_retention_limit: usize,
-    /// API key — always saved to disk as fallback alongside keychain storage.
-    #[serde(default)]
-    pub api_key: String,
-    #[serde(default)]
-    pub custom_endpoints: Vec<CustomEndpoint>,
-    #[serde(default = "default_translation_target")]
-    pub translation_target: String,
-    #[serde(default)]
-    pub waveform_preview_enabled: bool,
-    #[serde(default)]
-    pub vocabulary: Vec<String>,
-    #[serde(default)]
-    pub vocabulary_enabled: bool,
-    #[serde(default)]
-    pub vocabulary_preset: String,
-    #[serde(default)]
-    pub sync_dir: String,
-    #[serde(default = "default_device_name")]
-    pub device_name: String,
-    #[serde(default = "default_summary_model")]
-    pub summary_model: String,
-    #[serde(default = "default_summary_enabled")]
-    pub summary_enabled: bool,
-    #[serde(default)]
-    pub summary_api_key: String,
-    #[serde(default)]
-    pub summary_api_base_url: String,
-    #[serde(default)]
-    pub streaming_enabled: bool,
-    #[serde(default = "default_streaming_chunk_duration_secs")]
-    pub streaming_chunk_duration_secs: u32,
-    #[serde(default)]
-    pub streaming_use_local_model: bool,
-    #[serde(default)]
-    pub diarization_enabled: bool,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub diarization_api_key: String,
-    #[serde(default = "default_diarization_api_base_url")]
-    pub diarization_api_base_url: String,
-    #[serde(default)]
-    pub diarization_num_speakers: u32,
-    #[serde(default = "default_overlay_subtitle_style")]
-    pub overlay_subtitle_style: String,
-    /// Auto-fallback to local Whisper when cloud API fails (default: true)
-    #[serde(default = "default_auto_fallback_to_local")]
-    pub auto_fallback_to_local: bool,
-}
-
-fn default_api_key() -> String {
-    String::new()
-}
-
-fn default_api_base_url() -> String {
-    "https://api.openai.com/v1".to_string()
-}
-
-fn default_model() -> String {
-    "gpt-4o-transcribe".to_string()
-}
-
-fn default_language() -> String {
-    "auto".to_string()
-}
-
-fn default_shortcut() -> String {
-    String::new()
-}
-
-fn default_global_hotkey() -> String {
-    String::new()
-}
-
-fn default_global_hotkey_enabled() -> bool {
-    true
-}
-
-fn default_ui_language() -> String {
-    "zh-CN".to_string()
-}
-
-fn default_sound_enabled() -> bool {
-    true
-}
-
-fn default_auto_paste_enabled() -> bool {
-    true
-}
-
-fn default_save_audio_files() -> bool {
-    false
-}
-
-fn default_trim_silence_enabled() -> bool {
-    true
-}
-
-fn default_request_timeout_sec() -> u64 {
-    90
-}
-
-fn default_retry_count() -> u8 {
-    2
-}
-
-fn default_paste_delay_ms() -> u64 {
-    350
-}
-
-fn default_silence_timeout_sec() -> u64 {
-    60
-}
-
-fn default_launch_at_startup() -> bool {
-    false
-}
-
-fn default_silence_threshold() -> f64 {
-    0.01
-}
-
-fn default_ai_polish_enabled() -> bool {
-    false
-}
-
-fn default_ai_polish_api_url() -> String {
-    "https://api.openai.com/v1".to_string()
-}
-
-fn default_ai_polish_model() -> String {
-    "gpt-4o-mini".to_string()
-}
-
-fn default_audio_retention_limit() -> usize {
-    100
-}
-
-fn default_translation_target() -> String {
-    "none".to_string()
-}
-
-fn default_device_name() -> String {
-    std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "unknown-device".to_string())
-}
-
-fn default_summary_model() -> String {
-    "gpt-4o-mini".to_string()
-}
-
-fn default_summary_enabled() -> bool {
-    true
-}
-
-fn default_streaming_chunk_duration_secs() -> u32 {
-    2
-}
-
-fn default_diarization_api_base_url() -> String {
-    "https://api.pyannote.ai/v1".to_string()
-}
-
-fn default_overlay_subtitle_style() -> String {
-    "white-black".to_string()
-}
-
-fn default_auto_fallback_to_local() -> bool {
-    true
-}
-
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            api_key: default_api_key(),
-            api_base_url: default_api_base_url(),
-            model: default_model(),
+            api_key: String::new(),
+            api_base_url: DEFAULT_ASR_URL.into(),
+            model: "gpt-4o-transcribe".into(),
             transcription_use_local_model: false,
-            language: default_language(),
-            ui_language: default_ui_language(),
-            shortcut: default_shortcut(),
-            global_hotkey: default_global_hotkey(),
-            global_hotkey_enabled: default_global_hotkey_enabled(),
-            sound_enabled: default_sound_enabled(),
-            auto_paste_enabled: default_auto_paste_enabled(),
-            save_audio_files: default_save_audio_files(),
-            trim_silence_enabled: default_trim_silence_enabled(),
-            request_timeout_sec: default_request_timeout_sec(),
-            retry_count: default_retry_count(),
-            paste_delay_ms: default_paste_delay_ms(),
-            silence_timeout_sec: default_silence_timeout_sec(),
+            language: "auto".into(),
+            ui_language: "zh-CN".into(),
+            shortcut: String::new(),
+            global_hotkey: String::new(),
+            global_hotkey_enabled: true,
+            sound_enabled: true,
+            auto_paste_enabled: true,
+            save_audio_files: false,
+            trim_silence_enabled: true,
+            request_timeout_sec: 90,
+            retry_count: 2,
+            paste_delay_ms: 350,
+            silence_timeout_sec: 60,
             overlay_x: None,
             overlay_y: None,
-            launch_at_startup: default_launch_at_startup(),
+            launch_at_startup: false,
             whisper_prompt: String::new(),
-            silence_threshold: default_silence_threshold(),
-            ai_polish_enabled: default_ai_polish_enabled(),
+            silence_threshold: 0.01,
+            adaptive_silence_threshold: true,
+            ai_polish_enabled: false,
             ai_polish_api_key: String::new(),
-            ai_polish_api_url: default_ai_polish_api_url(),
-            ai_polish_model: default_ai_polish_model(),
+            ai_polish_api_url: DEFAULT_ASR_URL.into(),
+            ai_polish_model: "gpt-4o-mini".into(),
             ai_polish_prompt: String::new(),
             whisper_config_json: String::new(),
-            audio_retention_limit: default_audio_retention_limit(),
+            audio_retention_limit: DEFAULT_AUDIO_RETENTION_LIMIT,
             custom_endpoints: Vec::new(),
-            translation_target: default_translation_target(),
+            translation_target: "none".into(),
             waveform_preview_enabled: false,
             vocabulary: Vec::new(),
             vocabulary_enabled: false,
             vocabulary_preset: String::new(),
             sync_dir: String::new(),
-            device_name: default_device_name(),
-            summary_model: default_summary_model(),
-            summary_enabled: default_summary_enabled(),
+            device_name: std::env::var("COMPUTERNAME")
+                .or_else(|_| std::env::var("HOSTNAME"))
+                .unwrap_or_else(|_| "unknown-device".into()),
+            summary_model: "gpt-4o-mini".into(),
+            summary_enabled: true,
             summary_api_key: String::new(),
             summary_api_base_url: String::new(),
             streaming_enabled: false,
-            streaming_chunk_duration_secs: default_streaming_chunk_duration_secs(),
+            streaming_chunk_duration_secs: 2,
             streaming_use_local_model: false,
             diarization_enabled: false,
             diarization_api_key: String::new(),
-            diarization_api_base_url: default_diarization_api_base_url(),
+            diarization_api_base_url: "https://api.pyannote.ai/v1".into(),
             diarization_num_speakers: 0,
-            overlay_subtitle_style: default_overlay_subtitle_style(),
-            auto_fallback_to_local: default_auto_fallback_to_local(),
+            overlay_subtitle_style: "white-black".into(),
+            auto_fallback_to_local: true,
+        }
+    }
+}
+
+impl AppSettings {
+    fn normalize(&mut self) {
+        if self.audio_retention_limit == 0 {
+            self.audio_retention_limit = DEFAULT_AUDIO_RETENTION_LIMIT;
+        }
+        // Earlier releases could persist empty values on first launch.
+        let defaults = Self::default();
+        if !matches!(self.ui_language.as_str(), "zh-CN" | "en" | "ja" | "ko") {
+            self.ui_language = defaults.ui_language;
+        }
+        if self.language.trim().is_empty() {
+            self.language = defaults.language;
+        }
+        if self.model.trim().is_empty() {
+            self.model = defaults.model;
+        }
+    }
+
+    fn summary_endpoint(&self) -> &str {
+        if self.summary_api_base_url.trim().is_empty() {
+            &self.api_base_url
+        } else {
+            &self.summary_api_base_url
+        }
+    }
+
+    pub fn summary_credentials(&self) -> (&str, &str) {
+        let endpoint = self.summary_endpoint();
+        let mut key = self.summary_api_key.trim();
+        if key.is_empty() && same_origin(endpoint, &self.api_base_url) {
+            key = self.api_key.trim();
+        }
+        (key, endpoint)
+    }
+
+    pub fn without_credentials(&self) -> Self {
+        let mut config = self.clone();
+        for slot in Credential::ALL {
+            slot.key_mut(&mut config).clear();
+        }
+        config
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Credential {
+    Transcription,
+    Polish,
+    Summary,
+    Diarization,
+}
+
+impl Credential {
+    const ALL: [Self; 4] = [Self::Transcription, Self::Polish, Self::Summary, Self::Diarization];
+
+    fn endpoint(self, settings: &AppSettings) -> &str {
+        match self {
+            Self::Transcription => &settings.api_base_url,
+            Self::Polish => &settings.ai_polish_api_url,
+            Self::Summary => settings.summary_endpoint(),
+            Self::Diarization => &settings.diarization_api_base_url,
+        }
+    }
+
+    fn key(self, settings: &AppSettings) -> &str {
+        match self {
+            Self::Transcription => &settings.api_key,
+            Self::Polish => &settings.ai_polish_api_key,
+            Self::Summary => &settings.summary_api_key,
+            Self::Diarization => &settings.diarization_api_key,
+        }
+    }
+
+    fn key_mut(self, settings: &mut AppSettings) -> &mut String {
+        match self {
+            Self::Transcription => &mut settings.api_key,
+            Self::Polish => &mut settings.ai_polish_api_key,
+            Self::Summary => &mut settings.summary_api_key,
+            Self::Diarization => &mut settings.diarization_api_key,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct CredentialBinding {
+    origin: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    keychain_account: Option<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct DiskSettings {
+    #[serde(flatten)]
+    config: AppSettings,
+    // None denotes a settings file from before URL-bound credentials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credential_bindings: Option<BTreeMap<Credential, CredentialBinding>>,
+}
+
+fn origin(endpoint: &str) -> Option<String> {
+    let url = reqwest::Url::parse(endpoint.trim()).ok()?;
+    matches!(url.scheme(), "https" | "http").then(|| url.origin().ascii_serialization())
+}
+
+pub fn same_origin(left: &str, right: &str) -> bool {
+    origin(left).is_some_and(|origin_value| Some(origin_value) == origin(right))
+}
+
+fn clear_moved_credentials(previous: &AppSettings, updated: &mut AppSettings) {
+    for slot in Credential::ALL {
+        if !same_origin(slot.endpoint(previous), slot.endpoint(updated))
+            && slot.key(previous).trim() == slot.key(updated).trim()
+        {
+            slot.key_mut(updated).clear();
         }
     }
 }
@@ -425,232 +272,212 @@ fn settings_path() -> PathBuf {
     crate::data_dir().join("settings.json")
 }
 
-fn credential_entry() -> Result<Entry, KeyringError> {
-    Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
-}
-
-fn load_api_key() -> Result<Option<String>, String> {
-    let entry = match credential_entry() {
-        Ok(e) => e,
-        Err(e) => {
-            log::debug!("Keychain credential_entry() failed: {e}");
-            return Ok(None);
-        }
-    };
-    match entry.get_password() {
-        Ok(api_key) => Ok(Some(api_key)),
-        Err(KeyringError::NoEntry) => Ok(None),
-        Err(e) => {
-            log::debug!("Keychain get_password() failed: {e}");
-            Ok(None)
+fn load_disk_settings(path: &Path) -> DiskSettings {
+    match std::fs::read_to_string(path) {
+        Ok(content) => serde_json::from_str(&content).unwrap_or_else(|error| {
+            log::warn!("Could not parse settings: {error}");
+            DiskSettings::default()
+        }),
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                log::warn!("Could not read settings: {error}");
+            }
+            DiskSettings::default()
         }
     }
 }
 
-fn store_api_key(api_key: &str) -> Result<(), String> {
-    let entry = credential_entry().map_err(|e| e.to_string())?;
-    let normalized = api_key.trim();
-    if normalized.is_empty() {
-        match entry.delete_credential() {
-            Ok(_) | Err(KeyringError::NoEntry) => Ok(()),
-            Err(e) => Err(e.to_string()),
-        }
-    } else {
-        entry.set_password(normalized).map_err(|e| e.to_string())
-    }
-}
-
-fn polish_credential_entry() -> Result<Entry, KeyringError> {
-    Entry::new(KEYCHAIN_SERVICE_POLISH, KEYCHAIN_ACCOUNT_POLISH)
-}
-
-fn load_polish_api_key() -> Result<Option<String>, String> {
-    let entry = polish_credential_entry().map_err(|e| e.to_string())?;
-    match entry.get_password() {
-        Ok(key) => Ok(Some(key)),
-        Err(KeyringError::NoEntry) => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-fn store_polish_api_key(key: &str) -> Result<(), String> {
-    let entry = polish_credential_entry().map_err(|e| e.to_string())?;
-    let normalized = key.trim();
-    if normalized.is_empty() {
-        match entry.delete_credential() {
-            Ok(_) | Err(KeyringError::NoEntry) => Ok(()),
-            Err(e) => Err(e.to_string()),
-        }
-    } else {
-        entry.set_password(normalized).map_err(|e| e.to_string())
-    }
-}
-
-fn env_api_key() -> Option<String> {
-    std::env::var("WHISP_API_KEY")
+fn read_keychain(account: &str) -> Option<String> {
+    let entry = Entry::new(KEYCHAIN_SERVICE, account).ok()?;
+    entry
+        .get_password()
+        .map_err(|error| log::warn!("Credential store read failed: {error}"))
         .ok()
-        .or_else(|| std::env::var("OPENAI_API_KEY").ok())
 }
 
-fn load_disk_settings() -> DiskSettings {
-    let path = settings_path();
-    match std::fs::read_to_string(&path) {
-        Ok(content) => serde_json::from_str::<DiskSettings>(&content).unwrap_or_default(),
-        Err(_) => DiskSettings::default(),
+fn write_keychain(account: &str, key: &str) -> bool {
+    Entry::new(KEYCHAIN_SERVICE, account)
+        .and_then(|entry| entry.set_password(key))
+        .map_err(|error| log::warn!("Credential store write failed, using the local settings file: {error}"))
+        .is_ok()
+}
+
+fn delete_keychain(account: &str) {
+    if let Ok(entry) = Entry::new(KEYCHAIN_SERVICE, account) {
+        let _ = entry.delete_credential();
     }
 }
 
-fn save_disk_settings(settings: &AppSettings, _keychain_ok: bool) -> Result<(), String> {
-    let dir = crate::data_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join("settings.json");
-    let disk = DiskSettings {
-        api_base_url: settings.api_base_url.clone(),
-        model: settings.model.clone(),
-        transcription_use_local_model: settings.transcription_use_local_model,
-        language: settings.language.clone(),
-        ui_language: settings.ui_language.clone(),
-        shortcut: settings.shortcut.clone(),
-        global_hotkey: settings.global_hotkey.clone(),
-        global_hotkey_enabled: settings.global_hotkey_enabled,
-        sound_enabled: settings.sound_enabled,
-        auto_paste_enabled: settings.auto_paste_enabled,
-        save_audio_files: settings.save_audio_files,
-        trim_silence_enabled: settings.trim_silence_enabled,
-        request_timeout_sec: settings.request_timeout_sec,
-        retry_count: settings.retry_count,
-        paste_delay_ms: settings.paste_delay_ms,
-        silence_timeout_sec: settings.silence_timeout_sec,
-        overlay_x: settings.overlay_x,
-        overlay_y: settings.overlay_y,
-        launch_at_startup: settings.launch_at_startup,
-        whisper_prompt: settings.whisper_prompt.clone(),
-        silence_threshold: settings.silence_threshold,
-        ai_polish_enabled: settings.ai_polish_enabled,
-        ai_polish_api_key: settings.ai_polish_api_key.clone(),
-        ai_polish_api_url: settings.ai_polish_api_url.clone(),
-        ai_polish_model: settings.ai_polish_model.clone(),
-        ai_polish_prompt: settings.ai_polish_prompt.clone(),
-        audio_retention_limit: settings.audio_retention_limit,
-        // Always save API key to disk as fallback, even when keychain is available.
-        // This prevents data loss if keychain access is denied later (e.g. after
-        // a macOS update, ad-hoc signing, or permission revocation).
-        api_key: settings.api_key.clone(),
-        whisper_config_json: settings.whisper_config_json.clone(),
-        vocabulary: settings.vocabulary.clone(),
-        vocabulary_enabled: settings.vocabulary_enabled,
-        vocabulary_preset: settings.vocabulary_preset.clone(),
-        custom_endpoints: settings.custom_endpoints.clone(),
-        translation_target: settings.translation_target.clone(),
-        waveform_preview_enabled: settings.waveform_preview_enabled,
-        sync_dir: settings.sync_dir.clone(),
-        device_name: settings.device_name.clone(),
-        summary_model: settings.summary_model.clone(),
-        summary_enabled: settings.summary_enabled,
-        summary_api_key: settings.summary_api_key.clone(),
-        summary_api_base_url: settings.summary_api_base_url.clone(),
-        streaming_enabled: settings.streaming_enabled,
-        streaming_chunk_duration_secs: settings.streaming_chunk_duration_secs,
-        streaming_use_local_model: settings.streaming_use_local_model,
-        diarization_enabled: settings.diarization_enabled,
-        diarization_api_key: settings.diarization_api_key.clone(),
-        diarization_api_base_url: settings.diarization_api_base_url.clone(),
-        diarization_num_speakers: settings.diarization_num_speakers,
-        overlay_subtitle_style: settings.overlay_subtitle_style.clone(),
-        auto_fallback_to_local: settings.auto_fallback_to_local,
-    };
-    let json = serde_json::to_string_pretty(&disk).map_err(|e| e.to_string())?;
-    std::fs::write(&path, json).map_err(|e| e.to_string())
+impl DiskSettings {
+    fn resolved(&self, mut read_key: impl FnMut(&str) -> Option<String>) -> AppSettings {
+        let mut settings = self.config.clone();
+        settings.normalize();
+        for slot in Credential::ALL {
+            let endpoint_origin = origin(slot.endpoint(&settings));
+            let key = match (&self.credential_bindings, endpoint_origin) {
+                (None, Some(_)) => slot.key(&settings).trim().to_string(),
+                (Some(bindings), Some(origin_value)) => bindings
+                    .get(&slot)
+                    .filter(|binding| binding.origin == origin_value)
+                    .map(|binding| match &binding.keychain_account {
+                        Some(account) => read_key(account).unwrap_or_default(),
+                        None => slot.key(&settings).trim().to_string(),
+                    })
+                    .unwrap_or_default(),
+                (_, None) => String::new(),
+            };
+            *slot.key_mut(&mut settings) = key;
+        }
+        settings
+    }
+
+    fn with_settings(
+        &self,
+        current: &AppSettings,
+        next: &AppSettings,
+        mut write_key: impl FnMut(&str, &str) -> bool,
+    ) -> (Self, Vec<String>, Vec<String>) {
+        let mut config = next.without_credentials();
+        let mut bindings = BTreeMap::new();
+        let mut new_accounts = Vec::new();
+        let mut old_accounts = Vec::new();
+
+        for slot in Credential::ALL {
+            let next_origin = origin(slot.endpoint(next));
+            let previous_binding = self.credential_bindings.as_ref().and_then(|stored| stored.get(&slot));
+            let key = slot.key(next).trim();
+            if let Some(binding) = previous_binding.filter(|binding| {
+                next_origin.as_ref() == Some(&binding.origin)
+                    && binding.keychain_account.is_some()
+                    && key == slot.key(current).trim()
+            }) {
+                // Keep a secure reference if the store is temporarily unreadable.
+                bindings.insert(slot, binding.clone());
+                continue;
+            }
+            if let Some(account) = previous_binding.and_then(|binding| binding.keychain_account.as_ref()) {
+                old_accounts.push(account.clone());
+            }
+            if let Some(origin_value) = next_origin.filter(|_| !key.is_empty()) {
+                let account = uuid::Uuid::new_v4().to_string();
+                let keychain_account = if write_key(&account, key) {
+                    new_accounts.push(account.clone());
+                    Some(account)
+                } else {
+                    *slot.key_mut(&mut config) = key.to_string();
+                    None
+                };
+                bindings.insert(
+                    slot,
+                    CredentialBinding {
+                        origin: origin_value,
+                        keychain_account,
+                    },
+                );
+            }
+        }
+        (
+            Self {
+                config,
+                credential_bindings: Some(bindings),
+            },
+            new_accounts,
+            old_accounts,
+        )
+    }
+}
+
+fn env_api_key(endpoint: &str) -> Option<String> {
+    let dev_endpoint = std::env::var("WHISP_API_BASE_URL").unwrap_or_else(|_| DEFAULT_ASR_URL.into());
+    if same_origin(endpoint, &dev_endpoint) {
+        if let Ok(key) = std::env::var("WHISP_API_KEY") {
+            return Some(key);
+        }
+    }
+    if same_origin(endpoint, DEFAULT_ASR_URL) {
+        return std::env::var("OPENAI_API_KEY").ok();
+    }
+    None
+}
+
+fn load_with_env(settings: &mut AppSettings) {
+    if settings.api_key.is_empty() {
+        settings.api_key = env_api_key(&settings.api_base_url).unwrap_or_default();
+    }
 }
 
 pub fn get_settings() -> AppSettings {
-    let disk = load_disk_settings();
-    let mut settings = AppSettings {
-        api_key: String::new(),
-        api_base_url: disk.api_base_url,
-        model: disk.model,
-        transcription_use_local_model: disk.transcription_use_local_model,
-        language: disk.language,
-        ui_language: disk.ui_language,
-        shortcut: disk.shortcut,
-        global_hotkey: disk.global_hotkey,
-        global_hotkey_enabled: disk.global_hotkey_enabled,
-        sound_enabled: disk.sound_enabled,
-        auto_paste_enabled: disk.auto_paste_enabled,
-        save_audio_files: disk.save_audio_files,
-        trim_silence_enabled: disk.trim_silence_enabled,
-        request_timeout_sec: disk.request_timeout_sec,
-        retry_count: disk.retry_count,
-        paste_delay_ms: disk.paste_delay_ms,
-        silence_timeout_sec: disk.silence_timeout_sec,
-        overlay_x: disk.overlay_x,
-        overlay_y: disk.overlay_y,
-        launch_at_startup: disk.launch_at_startup,
-        whisper_prompt: disk.whisper_prompt,
-        silence_threshold: disk.silence_threshold,
-        ai_polish_enabled: disk.ai_polish_enabled,
-        ai_polish_api_key: disk.ai_polish_api_key,
-        ai_polish_api_url: disk.ai_polish_api_url,
-        ai_polish_model: disk.ai_polish_model,
-        ai_polish_prompt: disk.ai_polish_prompt,
-        whisper_config_json: disk.whisper_config_json,
-        audio_retention_limit: disk.audio_retention_limit,
-        custom_endpoints: disk.custom_endpoints,
-        translation_target: disk.translation_target,
-        waveform_preview_enabled: disk.waveform_preview_enabled,
-        vocabulary: disk.vocabulary,
-        vocabulary_enabled: disk.vocabulary_enabled,
-        vocabulary_preset: disk.vocabulary_preset,
-        sync_dir: disk.sync_dir,
-        device_name: disk.device_name,
-        summary_model: disk.summary_model,
-        summary_enabled: disk.summary_enabled,
-        summary_api_key: disk.summary_api_key,
-        summary_api_base_url: disk.summary_api_base_url,
-        streaming_enabled: disk.streaming_enabled,
-        streaming_chunk_duration_secs: disk.streaming_chunk_duration_secs,
-        streaming_use_local_model: disk.streaming_use_local_model,
-        diarization_enabled: disk.diarization_enabled,
-        diarization_api_key: disk.diarization_api_key,
-        diarization_api_base_url: disk.diarization_api_base_url,
-        diarization_num_speakers: disk.diarization_num_speakers,
-        overlay_subtitle_style: disk.overlay_subtitle_style,
-        auto_fallback_to_local: disk.auto_fallback_to_local,
-    };
-
-    // Keychain is best-effort; disk is always the fallback source of truth
-    let keychain_result = load_api_key();
-    log::debug!("Keychain load result: {keychain_result:?}");
-    match keychain_result {
-        Ok(Some(ref api_key)) if !api_key.is_empty() => settings.api_key = api_key.clone(),
-        _ => {
-            log::debug!("Keychain unavailable or empty, falling back to disk/env for api_key");
-            if !disk.api_key.trim().is_empty() {
-                settings.api_key = disk.api_key.clone();
-            } else if let Some(api_key) = env_api_key() {
-                settings.api_key = api_key;
-            }
-        }
-    }
-
-    // Load polish API key from keychain (best-effort)
-    match load_polish_api_key() {
-        Ok(Some(key)) if !key.is_empty() => settings.ai_polish_api_key = key,
-        _ => {}
-    }
-
+    let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let mut settings = load_disk_settings(&settings_path()).resolved(read_keychain);
+    load_with_env(&mut settings);
     settings
 }
 
-pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
-    // Best-effort keychain store (may fail on ad-hoc signed builds)
-    let keychain_ok =
-        store_api_key(&settings.api_key).is_ok() && store_polish_api_key(&settings.ai_polish_api_key).is_ok();
-    if !keychain_ok {
-        log::warn!("Keychain unavailable; API key(s) will be stored on disk as fallback");
+fn persist_settings(path: &Path, disk: &DiskSettings, current: &AppSettings, next: &AppSettings) -> Result<(), String> {
+    let (next_disk, created, discarded) = disk.with_settings(current, next, write_keychain);
+    match crate::write_json_atomically(path, &next_disk) {
+        Ok(()) => {
+            for account in discarded {
+                delete_keychain(&account);
+            }
+            Ok(())
+        }
+        Err(error) => {
+            for account in created {
+                delete_keychain(&account);
+            }
+            Err(error.to_string())
+        }
     }
-    // Always persist API key to disk alongside keychain (belt-and-suspenders)
-    save_disk_settings(settings, keychain_ok)
+}
+
+pub fn migrate_legacy_credentials() {
+    let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let path = settings_path();
+    let disk = load_disk_settings(&path);
+    let has_legacy_key = Credential::ALL
+        .iter()
+        .any(|slot| !slot.key(&disk.config).trim().is_empty());
+    let can_bind_keys = Credential::ALL
+        .iter()
+        .all(|slot| slot.key(&disk.config).trim().is_empty() || origin(slot.endpoint(&disk.config)).is_some());
+    if disk.credential_bindings.is_none() && has_legacy_key && can_bind_keys {
+        let current = disk.resolved(read_keychain);
+        if let Err(error) = persist_settings(&path, &disk, &current, &current) {
+            log::warn!("Could not migrate legacy credentials: {error}");
+        }
+    }
+}
+
+pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
+    let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let path = settings_path();
+    let disk = load_disk_settings(&path);
+    let stored = disk.resolved(read_keychain);
+    let mut current = stored.clone();
+    load_with_env(&mut current);
+
+    let mut next = settings.clone();
+    next.normalize();
+    clear_moved_credentials(&current, &mut next);
+    for slot in Credential::ALL {
+        if !slot.key(&next).trim().is_empty() && origin(slot.endpoint(&next)).is_none() {
+            return Err("Enter an HTTP or HTTPS service URL before saving its API key.".into());
+        }
+    }
+    if stored.api_key.is_empty() && env_api_key(&next.api_base_url).is_some_and(|key| key == next.api_key) {
+        next.api_key.clear();
+    }
+    persist_settings(&path, &disk, &stored, &next)
+}
+
+pub fn save_overlay_position(x: f64, y: f64) -> Result<(), String> {
+    let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let path = settings_path();
+    let mut disk = load_disk_settings(&path);
+    disk.config.overlay_x = Some(x);
+    disk.config.overlay_y = Some(y);
+    crate::write_json_atomically(&path, &disk).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -658,182 +485,74 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_default_settings() {
-        let settings = AppSettings::default();
-        assert_eq!(settings.api_base_url, "https://api.openai.com/v1");
-        assert_eq!(settings.model, "gpt-4o-transcribe");
-        assert_eq!(settings.language, "auto");
-        assert_eq!(settings.ui_language, "zh-CN");
-        assert!(settings.sound_enabled);
-        assert!(settings.auto_paste_enabled);
-        assert!(!settings.save_audio_files);
-        assert!(settings.trim_silence_enabled);
-        assert_eq!(settings.request_timeout_sec, 90);
-        assert_eq!(settings.retry_count, 2);
-        assert_eq!(settings.paste_delay_ms, 350);
-        assert_eq!(settings.silence_timeout_sec, 60);
-        assert!(!settings.launch_at_startup);
-        assert!((settings.silence_threshold - 0.01).abs() < f64::EPSILON);
-        assert!(!settings.ai_polish_enabled);
-        assert_eq!(settings.ai_polish_api_url, "https://api.openai.com/v1");
-        assert_eq!(settings.ai_polish_model, "gpt-4o-mini");
-        assert_eq!(settings.audio_retention_limit, 100);
-        assert_eq!(settings.translation_target, "none");
+    fn missing_corrupt_and_partial_settings_use_product_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        assert!(load_disk_settings(&path).config.auto_paste_enabled);
+        std::fs::write(&path, b"truncated JSON").unwrap();
+        assert_eq!(load_disk_settings(&path).config.silence_timeout_sec, 60);
+        std::fs::write(
+            &path,
+            br#"{"audio_retention_limit":0,"model":"","ui_language":"","api_base_url":"https://asr.example/v1"}"#,
+        )
+        .unwrap();
+        let config = load_disk_settings(&path).resolved(|_| None);
+        assert_eq!(config.audio_retention_limit, 100);
+        assert_eq!(config.api_base_url, "https://asr.example/v1");
+        assert_eq!(config.model, "gpt-4o-transcribe");
+        assert_eq!(config.ui_language, "zh-CN");
+        assert!(config.adaptive_silence_threshold);
     }
 
     #[test]
-    fn test_settings_serialization_roundtrip() {
-        let settings = AppSettings::default();
-        let json = serde_json::to_string(&settings).unwrap();
-        let restored: AppSettings = serde_json::from_str(&json).unwrap();
-        assert_eq!(restored.api_base_url, settings.api_base_url);
-        assert_eq!(restored.model, settings.model);
-        assert_eq!(restored.language, settings.language);
-        assert_eq!(restored.ui_language, settings.ui_language);
-        assert_eq!(restored.shortcut, settings.shortcut);
-        assert_eq!(restored.sound_enabled, settings.sound_enabled);
-        assert_eq!(restored.auto_paste_enabled, settings.auto_paste_enabled);
-        assert_eq!(restored.request_timeout_sec, settings.request_timeout_sec);
-        assert_eq!(restored.retry_count, settings.retry_count);
-    }
-
-    #[test]
-    fn test_disk_settings_always_includes_api_key() {
-        let mut settings = AppSettings::default();
-        settings.api_key = "sk-test-api-key".to_string();
-
-        // api_key is always written to disk (belt-and-suspenders alongside keychain)
-        let disk = DiskSettings {
-            api_base_url: settings.api_base_url.clone(),
-            model: settings.model.clone(),
-            transcription_use_local_model: settings.transcription_use_local_model,
-            language: settings.language.clone(),
-            ui_language: settings.ui_language.clone(),
-            shortcut: settings.shortcut.clone(),
-            sound_enabled: settings.sound_enabled,
-            auto_paste_enabled: settings.auto_paste_enabled,
-            save_audio_files: settings.save_audio_files,
-            trim_silence_enabled: settings.trim_silence_enabled,
-            request_timeout_sec: settings.request_timeout_sec,
-            retry_count: settings.retry_count,
-            paste_delay_ms: settings.paste_delay_ms,
-            silence_timeout_sec: settings.silence_timeout_sec,
-            overlay_x: settings.overlay_x,
-            overlay_y: settings.overlay_y,
-            launch_at_startup: settings.launch_at_startup,
-            whisper_prompt: settings.whisper_prompt.clone(),
-            silence_threshold: settings.silence_threshold,
-            ai_polish_enabled: settings.ai_polish_enabled,
-            ai_polish_api_key: settings.ai_polish_api_key.clone(),
-            ai_polish_api_url: settings.ai_polish_api_url.clone(),
-            ai_polish_model: settings.ai_polish_model.clone(),
-            ai_polish_prompt: settings.ai_polish_prompt.clone(),
-            audio_retention_limit: settings.audio_retention_limit,
-            api_key: settings.api_key.clone(),
-            whisper_config_json: settings.whisper_config_json.clone(),
-            custom_endpoints: settings.custom_endpoints.clone(),
-            translation_target: settings.translation_target.clone(),
-            waveform_preview_enabled: settings.waveform_preview_enabled,
-            global_hotkey: settings.global_hotkey.clone(),
-            global_hotkey_enabled: settings.global_hotkey_enabled,
-            vocabulary: settings.vocabulary.clone(),
-            vocabulary_enabled: settings.vocabulary_enabled,
-            vocabulary_preset: settings.vocabulary_preset.clone(),
-            sync_dir: settings.sync_dir.clone(),
-            device_name: settings.device_name.clone(),
-            summary_model: settings.summary_model.clone(),
-            summary_enabled: settings.summary_enabled,
-            summary_api_key: settings.summary_api_key.clone(),
-            summary_api_base_url: settings.summary_api_base_url.clone(),
-            streaming_enabled: settings.streaming_enabled,
-            streaming_chunk_duration_secs: settings.streaming_chunk_duration_secs,
-            streaming_use_local_model: settings.streaming_use_local_model,
-            diarization_enabled: settings.diarization_enabled,
-            diarization_api_key: settings.diarization_api_key.clone(),
-            diarization_api_base_url: settings.diarization_api_base_url.clone(),
-            diarization_num_speakers: settings.diarization_num_speakers,
-            overlay_subtitle_style: settings.overlay_subtitle_style.clone(),
-            auto_fallback_to_local: settings.auto_fallback_to_local,
+    fn credentials_are_never_reused_on_a_different_origin() {
+        let old = AppSettings {
+            api_key: "asr-key".into(),
+            summary_api_key: "summary-key".into(),
+            ..Default::default()
         };
+        let mut next = old.clone();
+        next.api_base_url = "https://changed.example/v1".into();
+        clear_moved_credentials(&old, &mut next);
+        assert!(next.api_key.is_empty());
+        assert!(next.summary_api_key.is_empty());
 
-        let json = serde_json::to_string(&disk).unwrap();
-        // api_key is always present in JSON (belt-and-suspenders fallback)
-        assert!(json.contains("\"api_key\""));
-        assert!(json.contains("sk-test-api-key"));
+        next.api_key = "replacement-key".into();
+        next.summary_api_base_url = "https://summary.example/v1".into();
+        assert!(next.summary_credentials().0.is_empty());
+        next.summary_api_base_url = "https://changed.example/another/path".into();
+        assert_eq!(next.summary_credentials().0, "replacement-key");
     }
 
     #[test]
-    fn test_disk_settings_includes_api_key_when_keychain_fails() {
-        let mut settings = AppSettings::default();
-        settings.api_key = "sk-test-fallback-key".to_string();
-
-        let disk = DiskSettings {
-            api_base_url: settings.api_base_url.clone(),
-            model: settings.model.clone(),
-            transcription_use_local_model: settings.transcription_use_local_model,
-            language: settings.language.clone(),
-            ui_language: settings.ui_language.clone(),
-            shortcut: settings.shortcut.clone(),
-            sound_enabled: settings.sound_enabled,
-            auto_paste_enabled: settings.auto_paste_enabled,
-            save_audio_files: settings.save_audio_files,
-            trim_silence_enabled: settings.trim_silence_enabled,
-            request_timeout_sec: settings.request_timeout_sec,
-            retry_count: settings.retry_count,
-            paste_delay_ms: settings.paste_delay_ms,
-            silence_timeout_sec: settings.silence_timeout_sec,
-            overlay_x: settings.overlay_x,
-            overlay_y: settings.overlay_y,
-            launch_at_startup: settings.launch_at_startup,
-            whisper_prompt: settings.whisper_prompt.clone(),
-            silence_threshold: settings.silence_threshold,
-            ai_polish_enabled: settings.ai_polish_enabled,
-            ai_polish_api_key: settings.ai_polish_api_key.clone(),
-            ai_polish_api_url: settings.ai_polish_api_url.clone(),
-            ai_polish_model: settings.ai_polish_model.clone(),
-            ai_polish_prompt: settings.ai_polish_prompt.clone(),
-            audio_retention_limit: settings.audio_retention_limit,
-            api_key: "sk-test-fallback-key".to_string(), // keychain_ok = false
-            whisper_config_json: settings.whisper_config_json.clone(),
-            custom_endpoints: settings.custom_endpoints.clone(),
-            translation_target: settings.translation_target.clone(),
-            waveform_preview_enabled: settings.waveform_preview_enabled,
-            global_hotkey: settings.global_hotkey.clone(),
-            global_hotkey_enabled: settings.global_hotkey_enabled,
-            vocabulary: settings.vocabulary.clone(),
-            vocabulary_enabled: settings.vocabulary_enabled,
-            vocabulary_preset: settings.vocabulary_preset.clone(),
-            sync_dir: settings.sync_dir.clone(),
-            device_name: settings.device_name.clone(),
-            summary_model: settings.summary_model.clone(),
-            summary_enabled: settings.summary_enabled,
-            summary_api_key: settings.summary_api_key.clone(),
-            summary_api_base_url: settings.summary_api_base_url.clone(),
-            streaming_enabled: settings.streaming_enabled,
-            streaming_chunk_duration_secs: settings.streaming_chunk_duration_secs,
-            streaming_use_local_model: settings.streaming_use_local_model,
-            diarization_enabled: settings.diarization_enabled,
-            diarization_api_key: settings.diarization_api_key.clone(),
-            diarization_api_base_url: settings.diarization_api_base_url.clone(),
-            diarization_num_speakers: settings.diarization_num_speakers,
-            overlay_subtitle_style: settings.overlay_subtitle_style.clone(),
-            auto_fallback_to_local: settings.auto_fallback_to_local,
+    fn secure_credentials_and_origin_bound_disk_fallback_roundtrip() {
+        let defaults = AppSettings::default();
+        let next = AppSettings {
+            api_key: "secure-key".into(),
+            ai_polish_api_key: "fallback-key".into(),
+            ..defaults.clone()
         };
-
+        let mut keychain = BTreeMap::new();
+        let (disk, _, _) = DiskSettings::default().with_settings(&defaults, &next, |account, key| {
+            if key == "secure-key" {
+                keychain.insert(account.to_string(), key.to_string());
+                true
+            } else {
+                false
+            }
+        });
         let json = serde_json::to_string(&disk).unwrap();
-        assert!(json.contains("\"api_key\""));
-        assert!(json.contains("sk-test-fallback-key"));
-    }
+        assert!(!json.contains("secure-key"));
+        assert!(json.contains("fallback-key"));
+        let mut disk: DiskSettings = serde_json::from_str(&json).unwrap();
+        let config = disk.resolved(|account| keychain.get(account).cloned());
+        assert_eq!(config.api_key, "secure-key");
+        assert_eq!(config.ai_polish_api_key, "fallback-key");
 
-    #[test]
-    fn test_disk_settings_deserialization_with_missing_fields() {
-        // Minimal JSON — all fields should get defaults
-        let json = r#"{"api_base_url": "https://custom.api/v1"}"#;
-        let disk: DiskSettings = serde_json::from_str(json).unwrap();
-        assert_eq!(disk.api_base_url, "https://custom.api/v1");
-        assert_eq!(disk.model, "gpt-4o-transcribe");
-        assert_eq!(disk.language, "auto");
-        assert!(disk.sound_enabled);
-        assert_eq!(disk.request_timeout_sec, 90);
+        disk.config.api_base_url = "https://another.example".into();
+        disk.config.ai_polish_api_url = "https://another.example".into();
+        let config = disk.resolved(|account| keychain.get(account).cloned());
+        assert!(config.api_key.is_empty());
+        assert!(config.ai_polish_api_key.is_empty());
     }
 }

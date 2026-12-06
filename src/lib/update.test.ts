@@ -1,28 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { selectUpdateAsset, type ReleaseAsset } from "./update";
+import { releaseInfo } from "./update";
 
-const assets: ReleaseAsset[] = [
-  { name: "Whisp_2.24.4_x64.dmg", url: "mac-x64", size: 1 },
-  { name: "Whisp_2.24.4_aarch64.dmg", url: "mac-arm", size: 1 },
-  { name: "Whisp_2.24.4_x64-setup.exe", url: "win-exe", size: 1 },
-  { name: "Whisp_2.24.4_x64_en-US.msi", url: "win-msi", size: 1 },
-  { name: "Whisp_2.24.4_amd64.AppImage", url: "linux-appimage", size: 1 },
-];
-
-describe("selectUpdateAsset", () => {
-  it("selects the Apple Silicon installer", () => {
-    expect(selectUpdateAsset(assets, "macOS", "aarch64")?.url).toBe("mac-arm");
+describe("releaseInfo", () => {
+  it("keeps the manual release on the official page without in-app installation", () => {
+    const release = releaseInfo("2.24.13", "", "", false);
+    expect(release.installInApp).toBe(false);
+    expect(release.releaseUrl).toBe("https://github.com/sexyfeifan/Whisp/releases/tag/v2.24.13");
   });
 
-  it("selects the Intel Mac installer", () => {
-    expect(selectUpdateAsset(assets, "darwin", "x86_64")?.url).toBe("mac-x64");
+  it("allows in-app installation when the updater has provided a release", () => {
+    expect(releaseInfo("2.24.13", "", "", true).installInApp).toBe(true);
   });
 
-  it("prefers the Windows setup executable", () => {
-    expect(selectUpdateAsset(assets, "windows", "x86_64")?.url).toBe("win-exe");
-  });
-
-  it("prefers AppImage on Linux", () => {
-    expect(selectUpdateAsset(assets, "linux", "x86_64")?.url).toBe("linux-appimage");
+  it("uses the official releases page when the version is not a stable tag", () => {
+    expect(releaseInfo("2.24.13-beta", "", "", false).releaseUrl)
+      .toBe("https://github.com/sexyfeifan/Whisp/releases/latest");
   });
 });

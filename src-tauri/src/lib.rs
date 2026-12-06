@@ -28,7 +28,7 @@ use recorder::{audio_rms, encode_wav, is_mostly_silent, trim_silence, AudioRecor
 use shortcut::SHORTCUT_PROCESSING;
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -77,60 +77,69 @@ mod startup_tests {
 // Panics that poison Mutexes are logged at the point of occurrence.
 
 /// Recursively copy a directory (fallback when rename() fails across filesystems).
-fn copy_dir_recursive(src: &PathBuf, dst: &PathBuf) -> std::io::Result<()> {
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dst)?;
     for entry in std::fs::read_dir(src)? {
         let entry = entry?;
         let src_path = entry.path();
         let dst_path = dst.join(entry.file_name());
-        if src_path.is_dir() {
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
             copy_dir_recursive(&src_path, &dst_path)?;
-        } else {
+        } else if file_type.is_file() {
             std::fs::copy(&src_path, &dst_path)?;
+        } else {
+            return Err(std::io::Error::other("Legacy data contains a non-regular file"));
         }
     }
     Ok(())
 }
 
 /// Ensures the nanowhisper → whisp migration runs exactly once across threads.
-static MIGRATED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+static DATA_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// ~/.whisp/ (migrated from ~/.nanowhisper/)
 /// Migration is protected by OnceLock to avoid TOCTOU races on first launch.
 pub fn data_dir() -> PathBuf {
-    let home = dirs::home_dir().expect("Cannot determine home directory");
+    DATA_DIR
+        .get_or_init(|| resolve_data_dir(&dirs::home_dir().expect("Cannot determine home directory")))
+        .clone()
+}
+
+fn resolve_data_dir(home: &Path) -> PathBuf {
     let new_dir = home.join(".whisp");
     let old_dir = home.join(".nanowhisper");
 
-    // Run migration exactly once — even if multiple threads call data_dir() concurrently
-    MIGRATED.get_or_init(|| {
-        if !new_dir.exists() && old_dir.exists() {
-            match std::fs::rename(&old_dir, &new_dir) {
-                Ok(_) => {
-                    log::info!("Migrated data directory from ~/.nanowhisper to ~/.whisp");
-                }
-                Err(e) => {
-                    log::warn!(
-                        "Rename migration failed (possibly cross-filesystem): {}. Trying copy+delete...",
-                        e
-                    );
-                    if let Err(e2) = copy_dir_recursive(&old_dir, &new_dir) {
-                        log::warn!("Copy migration also failed: {}. Using old directory.", e2);
-                        return; // old_dir stays as-is
-                    }
-                    let _ = std::fs::remove_dir_all(&old_dir);
-                    log::info!("Migrated data directory via copy from ~/.nanowhisper to ~/.whisp");
-                }
-            }
-        }
-    });
-
-    // Return fresh path each call — respects test HOME changes
-    if new_dir.exists() {
-        new_dir
-    } else {
-        old_dir
+    if new_dir.exists() || !old_dir.exists() {
+        return new_dir;
     }
+    if let Err(error) = std::fs::rename(&old_dir, &new_dir) {
+        log::warn!("Could not rename legacy data directory: {error}");
+        let copy = (|| -> std::io::Result<()> {
+            let staging = tempfile::Builder::new().prefix(".whisp-migration-").tempdir_in(home)?;
+            let staged_data = staging.path().join("data");
+            copy_dir_recursive(&old_dir, &staged_data)?;
+            std::fs::rename(staged_data, &new_dir)
+        })();
+        if let Err(error) = copy {
+            log::warn!("Could not copy legacy data directory, using the existing directory: {error}");
+            return old_dir;
+        }
+    }
+    log::info!("Migrated data directory from ~/.nanowhisper to ~/.whisp");
+    new_dir
+}
+
+pub(crate) fn write_json_atomically(path: &Path, value: &impl serde::Serialize) -> anyhow::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("Missing parent directory"))?;
+    std::fs::create_dir_all(parent)?;
+    let file = tempfile::NamedTempFile::new_in(parent)?;
+    serde_json::to_writer_pretty(file.as_file(), value)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
 }
 
 // Named constants
@@ -166,14 +175,14 @@ struct RecordingSession {
 }
 
 impl RecordingSession {
-    fn begin(app: &tauri::AppHandle, settings: &settings::AppSettings) -> Option<Self> {
+    fn begin(settings: &settings::AppSettings) -> Option<Self> {
         SESSION_ACTIVE
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .ok()?;
         Some(Self {
             recorded_at: chrono::Utc::now().timestamp(),
             paste_target: if settings.auto_paste_enabled {
-                paste::PasteTarget::capture(app)
+                paste::PasteTarget::capture()
             } else {
                 None
             },
@@ -209,7 +218,7 @@ pub fn run() {
     let _ = dotenvy::dotenv();
     let launched_from_autostart = is_autostart_launch(std::env::args());
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // This must be the first plugin: it prevents a second process from
         // creating another tray icon. A deliberate manual launch focuses the
         // existing settings window; an autostart collision stays silent.
@@ -228,8 +237,13 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::Builder::new().arg(AUTOSTART_ARG).build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    let builder = if shortcut::supported() {
+        builder.plugin(tauri_plugin_global_shortcut::Builder::new().build())
+    } else {
+        builder
+    };
+    builder
         .invoke_handler(tauri::generate_handler![
             commands::get_history,
             commands::get_history_page,
@@ -266,8 +280,9 @@ pub fn run() {
             commands::generate_summary,
             commands::start_streaming_recording,
             commands::stop_streaming_recording,
+            commands::cancel_current_recording,
+            commands::global_shortcuts_supported,
             commands::toggle_autostart,
-            commands::get_target_arch,
             commands::check_for_updates,
             commands::polish_text,
             commands::translate_text,
@@ -276,7 +291,6 @@ pub fn run() {
             commands::read_audio_file,
             commands::batch_transcribe,
             commands::get_default_polish_prompt,
-            commands::download_and_install_update,
             commands::export_settings_json,
             commands::import_settings_json,
             commands::get_whisper_config,
@@ -325,6 +339,7 @@ pub fn run() {
                 error
             })?);
             app.manage(history_manager.clone());
+            settings::migrate_legacy_credentials();
 
             // Initialize audio recorder
             let recorder = Arc::new(AudioRecorder::new());
@@ -334,12 +349,25 @@ pub fn run() {
             let http_client = reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(5))
                 .timeout(Duration::from_secs(300))
+                .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                    if !attempt
+                        .previous()
+                        .first()
+                        .is_some_and(|url| url.origin() == attempt.url().origin())
+                    {
+                        attempt.stop()
+                    } else if attempt.previous().len() >= 10 {
+                        attempt.error("Too many redirects")
+                    } else {
+                        attempt.follow()
+                    }
+                }))
                 .build()
                 .expect("Failed to build HTTP client");
             app.manage(http_client);
 
             // Initialize enigo if accessibility is already granted
-            if paste::is_accessibility_trusted() {
+            if shortcut::supported() && paste::is_accessibility_trusted() {
                 if let Ok(enigo_state) = paste::EnigoState::new() {
                     app.manage(enigo_state);
                 }
@@ -426,10 +454,6 @@ pub fn run() {
                             let texts = tray_recent.lock().unwrap_or_else(|e| e.into_inner());
                             if let Some(text) = texts.get(idx) {
                                 let _ = app.clipboard().write_text(text);
-                                let settings = settings::get_settings();
-                                if settings.auto_paste_enabled {
-                                    crate::paste::simulate_paste(app).ok();
-                                }
                             }
                         }
                     }
@@ -461,7 +485,7 @@ pub fn run() {
             shortcut::register_shortcut(&app_handle, &settings);
 
             // Register global record hotkey (Ctrl+Shift+R from any app)
-            if settings.global_hotkey_enabled && !settings.global_hotkey.is_empty() {
+            if shortcut::supported() && settings.global_hotkey_enabled && !settings.global_hotkey.is_empty() {
                 if let Err(e) = shortcut::register_global_record_hotkey(&app_handle, &settings.global_hotkey) {
                     log::error!("Failed to register global record hotkey: {}", e);
                 }
@@ -510,6 +534,18 @@ pub fn run() {
                 if window.label() == "main" {
                     let _ = window.hide();
                     api.prevent_close();
+                } else if window.label() == "overlay" {
+                    let app = window.app_handle().clone();
+                    if app.state::<Arc<AudioRecorder>>().is_recording() {
+                        api.prevent_close();
+                        std::thread::spawn(move || cancel_recording(&app));
+                    } else if PENDING_AUDIO
+                        .get()
+                        .is_some_and(|pending| pending.lock().unwrap_or_else(|error| error.into_inner()).is_some())
+                    {
+                        api.prevent_close();
+                        std::thread::spawn(move || discard_pending_recording_impl(&app));
+                    }
                 }
             }
         })
@@ -541,14 +577,14 @@ pub(crate) fn toggle_recording(app_handle: &tauri::AppHandle) {
         stop_and_transcribe(app_handle, None);
     } else {
         log::info!("Starting recording...");
-        start_recording(app_handle);
+        start_recording(app_handle, true);
     }
 }
 
-fn start_recording(app_handle: &tauri::AppHandle) {
+fn start_recording(app_handle: &tauri::AppHandle, hide_main: bool) {
     let recorder = app_handle.state::<Arc<AudioRecorder>>();
     let saved = settings::get_settings();
-    let Some(session) = RecordingSession::begin(app_handle, &saved) else {
+    let Some(session) = RecordingSession::begin(&saved) else {
         log::debug!("The previous recording is still being processed");
         return;
     };
@@ -569,13 +605,17 @@ fn start_recording(app_handle: &tauri::AppHandle) {
     };
 
     // Hide main window to prevent it from appearing when overlay activates the app
-    if let Some(w) = app_handle.get_webview_window("main") {
-        let _ = w.hide();
+    if hide_main {
+        if let Some(w) = app_handle.get_webview_window("main") {
+            let _ = w.hide();
+        }
     }
 
     let overlay_url = format!(
-        "/src/overlay/index.html?lang={}&subtitleStyle={}",
-        saved.ui_language, saved.overlay_subtitle_style
+        "/src/overlay/index.html?lang={}&subtitleStyle={}&controls={}",
+        saved.ui_language,
+        saved.overlay_subtitle_style,
+        cfg!(target_os = "linux")
     );
     match tauri::WebviewWindowBuilder::new(app_handle, "overlay", tauri::WebviewUrl::App(overlay_url.into()))
         .title("")
@@ -625,6 +665,16 @@ fn start_recording(app_handle: &tauri::AppHandle) {
         None
     };
 
+    let stream_local_config = if saved.streaming_enabled && saved.streaming_use_local_model && local_config.is_none() {
+        local_transcription::selected_config(&saved).map(Some)
+    } else {
+        Ok(local_config)
+    };
+    let capture_captions = saved.streaming_enabled
+        && stream_local_config
+            .as_ref()
+            .is_ok_and(|config| config.is_some() || !saved.api_key.trim().is_empty());
+
     // Play start sound BEFORE opening mic (blocking) so it won't be recorded
     if saved.sound_enabled {
         sound::play_start_sound();
@@ -632,8 +682,12 @@ fn start_recording(app_handle: &tauri::AppHandle) {
 
     if let Err(e) = recorder.start(
         app_handle.clone(),
-        saved.silence_timeout_sec,
-        saved.silence_threshold as f32,
+        recorder::CaptureOptions {
+            silence_timeout_sec: saved.silence_timeout_sec,
+            silence_threshold: saved.silence_threshold as f32,
+            adaptive_silence_threshold: saved.adaptive_silence_threshold,
+            streaming: capture_captions,
+        },
     ) {
         log::error!("Failed to start recording: {}", e);
         show_recording_error(
@@ -704,11 +758,6 @@ fn start_recording(app_handle: &tauri::AppHandle) {
         let stream_handle = app_handle.clone();
         let stream_chunk_dur = saved.streaming_chunk_duration_secs;
         let stream_lang = saved.language.clone();
-        let stream_local_config = if saved.streaming_use_local_model && local_config.is_none() {
-            local_transcription::selected_config(&saved).map(Some)
-        } else {
-            Ok(local_config)
-        };
         let stream_prompt = local_transcription::transcription_prompt(&saved);
         let stream_api_key = saved.api_key.clone();
         let stream_api_url = saved.api_base_url.clone();
@@ -904,7 +953,7 @@ fn stop_and_transcribe(app_handle: &tauri::AppHandle, expected: Option<&Arc<Mute
     }
 
     let audio = if settings.trim_silence_enabled {
-        trim_silence(&audio, SILENCE_TRIM_THRESHOLD, SILENCE_TRIM_PADDING_MS)
+        trim_silence(audio, SILENCE_TRIM_THRESHOLD, SILENCE_TRIM_PADDING_MS)
     } else {
         audio
     };
@@ -999,7 +1048,7 @@ pub(crate) fn cancel_recording(app_handle: &tauri::AppHandle) {
 
 pub fn close_overlay(app_handle: &tauri::AppHandle) {
     if let Some(w) = app_handle.get_webview_window("overlay") {
-        let _ = w.close();
+        let _ = w.destroy();
     }
 }
 
@@ -1044,7 +1093,7 @@ fn transcribe_recording(app: &tauri::AppHandle, audio: PendingAudio, settings: s
             samples,
             sample_rate,
             duration_ms,
-            session,
+            mut session,
         } = audio;
         let audio_path = if settings.save_audio_files {
             let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S%.3f");
@@ -1216,7 +1265,7 @@ fn transcribe_recording(app: &tauri::AppHandle, audio: PendingAudio, settings: s
 
         let saved = save_recording_entry(&handle, &history, &entry, settings.audio_retention_limit);
         let output = entry.polished_text.unwrap_or(entry.text);
-        let delivery = deliver_transcription(&handle, &session, output, &settings).await;
+        let delivery = deliver_transcription(&handle, session.paste_target.take(), output, &settings).await;
         restore_idle_tray(&handle);
         match delivery {
             Delivery::Pasted => close_overlay(&handle),
@@ -1256,7 +1305,9 @@ fn save_recording_entry(
 ) -> bool {
     match history.add_entry(entry) {
         Ok(entry) => {
-            let _ = history.cleanup_old_audio(audio_retention_limit);
+            if entry.audio_path.is_some() {
+                let _ = history.cleanup_old_audio(audio_retention_limit);
+            }
             let _ = app.emit("history-updated", entry.id);
             true
         }
@@ -1275,22 +1326,21 @@ enum Delivery {
 
 async fn deliver_transcription(
     app: &tauri::AppHandle,
-    session: &RecordingSession,
+    target: Option<paste::PasteTarget>,
     text: String,
     settings: &settings::AppSettings,
 ) -> Delivery {
     let handle = app.clone();
-    let target = session.paste_target.clone().filter(|_| settings.auto_paste_enabled);
+    let target = target.filter(|_| settings.auto_paste_enabled);
     let delay = Duration::from_millis(settings.paste_delay_ms.max(50));
     tauri::async_runtime::spawn_blocking(move || {
         if let Some(target) = target {
             std::thread::sleep(delay);
-            let destination_matches = target.is_current(&handle);
             if let Err(error) = handle.clipboard().write_text(&text) {
                 log::warn!("Failed to write to clipboard: {}", error);
                 return Delivery::ClipboardError;
             }
-            if destination_matches {
+            if target.is_current() {
                 match paste::simulate_paste(&handle) {
                     Ok(()) => return Delivery::Pasted,
                     Err(error) => log::warn!("Automatic paste failed: {}", error),

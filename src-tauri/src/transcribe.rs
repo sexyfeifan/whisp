@@ -2,6 +2,8 @@ use anyhow::{Context, Result};
 use base64::Engine;
 use reqwest::multipart;
 use reqwest::{StatusCode, Url};
+use std::borrow::Cow;
+use std::path::Path;
 use std::time::Duration;
 
 /// Pre-warm HTTP connection by making a lightweight HEAD request.
@@ -91,17 +93,73 @@ fn mimo_endpoint(api_base_url: &str) -> Result<Url> {
     Url::parse(&endpoint).context("Invalid API base URL")
 }
 
-fn build_mimo_json(wav_data: &[u8], model: &str, language: Option<&str>) -> Result<serde_json::Value> {
+#[derive(Clone, Copy)]
+pub struct AudioInput<'a> {
+    data: &'a [u8],
+    file_name: &'a str,
+    mime: &'static str,
+}
+
+impl<'a> AudioInput<'a> {
+    fn wav(data: &'a [u8]) -> Self {
+        Self {
+            data,
+            file_name: "audio.wav",
+            mime: "audio/wav",
+        }
+    }
+
+    pub fn from_file(data: &'a [u8], name: &'a str) -> Result<Self> {
+        let path = Path::new(name);
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .context("Invalid audio filename")?;
+        let extension = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let mime = match extension.as_str() {
+            "wav" => "audio/wav",
+            "mp3" | "mpga" | "mpeg" => "audio/mpeg",
+            "m4a" | "mp4" => "audio/mp4",
+            "ogg" | "opus" => "audio/ogg",
+            "flac" => "audio/flac",
+            "webm" => "audio/webm",
+            "aac" => "audio/aac",
+            "wma" => "audio/x-ms-wma",
+            _ if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WAVE") => return Ok(Self::wav(data)),
+            _ => anyhow::bail!("Unsupported audio format: {file_name}"),
+        };
+        Ok(Self { data, file_name, mime })
+    }
+}
+
+fn mimo_chunks(audio: AudioInput<'_>) -> Result<Vec<Cow<'_, [u8]>>> {
+    const MAX_AUDIO_BYTES: usize = 6_000_000;
+    match audio.mime {
+        "audio/wav" if audio.data.len() > MAX_AUDIO_BYTES => split_wav_into_chunks(audio.data, MAX_AUDIO_BYTES),
+        "audio/mpeg" if audio.data.len() > 7_500_000 => {
+            anyhow::bail!("MiMo MP3 exceeds its upload size limit. Import a shorter MP3 or use PCM WAV.")
+        }
+        "audio/mpeg" | "audio/wav" => Ok(vec![Cow::Borrowed(audio.data)]),
+        _ => anyhow::bail!("MiMo speech recognition accepts WAV and MP3 files."),
+    }
+}
+
+fn build_mimo_json(audio: AudioInput<'_>, model: &str, language: Option<&str>) -> serde_json::Value {
     use base64::engine::general_purpose::STANDARD;
-    let encoded = STANDARD.encode(wav_data);
-    let data_url = format!("data:audio/wav;base64,{}", encoded);
+    let encoded = STANDARD.encode(audio.data);
+    let format = if audio.mime == "audio/mpeg" { "mp3" } else { "wav" };
+    let data_url = format!("data:audio/{format};base64,{encoded}");
 
     let lang = match language {
         Some(l) if l != "auto" => l.to_string(),
         _ => "auto".to_string(),
     };
 
-    Ok(serde_json::json!({
+    serde_json::json!({
         "model": model,
         "messages": [
             {
@@ -119,7 +177,7 @@ fn build_mimo_json(wav_data: &[u8], model: &str, language: Option<&str>) -> Resu
         "asr_options": {
             "language": lang
         }
-    }))
+    })
 }
 
 fn extract_mimo_text(json: &serde_json::Value) -> Result<String> {
@@ -138,10 +196,15 @@ fn extract_mimo_text(json: &serde_json::Value) -> Result<String> {
         .ok_or_else(|| anyhow::anyhow!("Missing transcription text in MiMo response"))
 }
 
-fn build_form(wav_data: &[u8], model: &str, language: Option<&str>, prompt: Option<&str>) -> Result<multipart::Form> {
-    let file_part = multipart::Part::bytes(wav_data.to_vec())
-        .file_name("audio.wav")
-        .mime_str("audio/wav")?;
+fn build_form(
+    audio: AudioInput<'_>,
+    model: &str,
+    language: Option<&str>,
+    prompt: Option<&str>,
+) -> Result<multipart::Form> {
+    let file_part = multipart::Part::bytes(audio.data.to_vec())
+        .file_name(audio.file_name.to_owned())
+        .mime_str(audio.mime)?;
 
     let mut form = multipart::Form::new()
         .part("file", file_part)
@@ -209,7 +272,7 @@ pub async fn validate_api_key(client: &reqwest::Client, api_key: &str, api_base_
 
     let resp = if is_mimo_asr(model) {
         let endpoint = mimo_endpoint(api_base_url)?;
-        let json_body = build_mimo_json(&wav, model, None)?;
+        let json_body = build_mimo_json(AudioInput::wav(&wav), model, None);
         client
             .post(endpoint)
             .header("api-key", api_key)
@@ -219,7 +282,7 @@ pub async fn validate_api_key(client: &reqwest::Client, api_key: &str, api_base_
             .await
             .context("Network error")?
     } else {
-        let form = build_form(&wav, model, None, None)?;
+        let form = build_form(AudioInput::wav(&wav), model, None, None)?;
         let endpoint = transcription_endpoint(api_base_url)?;
         client
             .post(endpoint)
@@ -309,131 +372,69 @@ fn generate_silent_wav() -> Vec<u8> {
     buf
 }
 
-/// Parse RIFF/WAV chunk structure to locate the `data` chunk dynamically.
-///
-/// Returns `Some((header, audio_data, data_size_field_offset))` where:
-/// - `header` — everything from byte 0 up to (but not including) the data payload
-/// - `audio_data` — the raw PCM samples inside the data chunk
-/// - `data_size_field_offset` — byte offset of the 4-byte LE data-size field within `header`
-///
-/// Returns `None` if the file is not a valid RIFF/WAV or has no data chunk.
-fn parse_wav_data_chunk(wav_data: &[u8]) -> Option<(&[u8], &[u8], usize)> {
-    if wav_data.len() < 12 {
-        return None;
-    }
-    if &wav_data[0..4] != b"RIFF" {
-        return None;
-    }
-    if &wav_data[8..12] != b"WAVE" {
-        return None;
-    }
-
-    // Walk RIFF sub-chunks starting after "RIFF" + size + "WAVE" (offset 12)
-    let mut pos = 12usize;
-    loop {
-        // Need at least 8 bytes for chunk tag + size
-        if pos + 8 > wav_data.len() {
-            return None;
-        }
-
-        let chunk_tag = &wav_data[pos..pos + 4];
-        let chunk_size = u32::from_le_bytes([
-            wav_data[pos + 4],
-            wav_data[pos + 5],
-            wav_data[pos + 6],
-            wav_data[pos + 7],
-        ]) as usize;
-
-        let payload_start = pos + 8;
-        let payload_end = payload_start.saturating_add(chunk_size);
-        if payload_end > wav_data.len() {
-            return None; // chunk extends past end of file
-        }
-
-        if chunk_tag == b"data" {
-            let header = &wav_data[..payload_start];
-            let audio_data = &wav_data[payload_start..payload_end];
-            let data_size_field_offset = pos + 4;
-            return Some((header, audio_data, data_size_field_offset));
-        }
-
-        // RIFF chunks are 2-byte (word) aligned; skip padding byte if size is odd
-        let next_pos = if chunk_size.is_multiple_of(2) {
-            payload_end
-        } else {
-            payload_end + 1
-        };
-        if next_pos <= payload_end {
-            return None; // overflow / degenerate
-        }
-        pos = next_pos;
-    }
+struct WavData<'a> {
+    header: &'a [u8],
+    samples: &'a [u8],
+    block_alignment: usize,
 }
 
-fn split_wav_into_chunks(wav_data: &[u8], max_chunk_size: usize) -> Vec<Vec<u8>> {
-    if wav_data.len() <= max_chunk_size {
-        return vec![wav_data.to_vec()];
+/// Find the PCM data and retain the actual frame size for multi-channel WAVs.
+fn parse_wav_data_chunk(wav: &[u8]) -> Option<WavData<'_>> {
+    if !wav.starts_with(b"RIFF") || wav.get(8..12) != Some(b"WAVE") {
+        return None;
     }
-
-    // Try to parse the RIFF structure dynamically.
-    // Fall back to the legacy 44-byte header assumption for backward compatibility.
-    let (header, audio_data, data_size_field_offset) = match parse_wav_data_chunk(wav_data) {
-        Some(result) => result,
-        None => {
-            // Legacy fallback: assume a standard 44-byte header
-            let header_size = 44usize;
-            if wav_data.len() <= header_size {
-                return vec![wav_data.to_vec()];
+    let mut position: usize = 12;
+    let mut block_alignment = None;
+    while let Some(header) = wav.get(position..position.checked_add(8)?) {
+        let size = u32::from_le_bytes(header[4..8].try_into().ok()?) as usize;
+        let start = position + 8;
+        let end = start.checked_add(size)?;
+        let payload = wav.get(start..end)?;
+        match &header[..4] {
+            b"fmt " => {
+                let alignment = u16::from_le_bytes(payload.get(12..14)?.try_into().ok()?) as usize;
+                block_alignment = (alignment > 0).then_some(alignment);
             }
-            (
-                &wav_data[..header_size],
-                &wav_data[header_size..],
-                header_size - 4, // data size field at offset 40
-            )
+            b"data" => {
+                let block_alignment = block_alignment?;
+                if payload.is_empty() || !payload.len().is_multiple_of(block_alignment) {
+                    return None;
+                }
+                return Some(WavData {
+                    header: &wav[..start],
+                    samples: payload,
+                    block_alignment,
+                });
+            }
+            _ => {}
         }
-    };
-
-    let header_size = header.len();
-
-    // Guard: chunk must fit at least the header
-    if max_chunk_size <= header_size {
-        return vec![wav_data.to_vec()];
+        position = end.checked_add(size % 2)?;
     }
+    None
+}
 
-    let chunk_audio_capacity = max_chunk_size - header_size;
-    // Align to sample boundary (2 bytes for 16-bit mono)
-    let aligned_chunk_size = (chunk_audio_capacity / 2) * 2;
+fn split_wav_into_chunks(wav: &[u8], limit: usize) -> Result<Vec<Cow<'_, [u8]>>> {
+    let wav = parse_wav_data_chunk(wav).context("Cannot split this WAV file. Export it as PCM WAV and try again.")?;
+    let room = limit.saturating_sub(wav.header.len() + 1);
+    let chunk_size = room - room % wav.block_alignment;
+    anyhow::ensure!(chunk_size > 0, "The WAV header is too large to split");
 
     let mut chunks = Vec::new();
-    let mut offset = 0;
-    while offset < audio_data.len() {
-        let end = (offset + aligned_chunk_size).min(audio_data.len());
-        // Align end to sample boundary
-        let aligned_end = (end / 2) * 2;
-        if aligned_end <= offset {
-            break;
+    for samples in wav.samples.chunks(chunk_size) {
+        let pad = samples.len() % 2;
+        let mut chunk = Vec::with_capacity(wav.header.len() + samples.len() + pad);
+        chunk.extend_from_slice(wav.header);
+        let riff_size = (wav.header.len() + samples.len() + pad - 8) as u32;
+        chunk[4..8].copy_from_slice(&riff_size.to_le_bytes());
+        let size_field = wav.header.len() - 4;
+        chunk[size_field..].copy_from_slice(&(samples.len() as u32).to_le_bytes());
+        chunk.extend_from_slice(samples);
+        if pad > 0 {
+            chunk.push(0);
         }
-        let chunk_audio = &audio_data[offset..aligned_end];
-
-        let chunk_data_size = chunk_audio.len() as u32;
-        // RIFF file size = total content after "RIFF" + size field = header_size - 8 + audio
-        let riff_file_size = (header_size as u32 - 8) + chunk_data_size;
-
-        let mut chunk = Vec::with_capacity(header_size + chunk_audio.len());
-        chunk.extend_from_slice(b"RIFF");
-        chunk.extend_from_slice(&riff_file_size.to_le_bytes());
-        chunk.extend_from_slice(&header[8..header_size]); // fmt chunk, "data" tag, etc.
-
-        // Patch the data chunk size field in the rebuilt header
-        chunk[data_size_field_offset..data_size_field_offset + 4].copy_from_slice(&chunk_data_size.to_le_bytes());
-
-        chunk.extend_from_slice(chunk_audio);
-
-        chunks.push(chunk);
-        offset = aligned_end;
+        chunks.push(Cow::Owned(chunk));
     }
-
-    chunks
+    Ok(chunks)
 }
 
 pub async fn transcribe_audio(
@@ -447,10 +448,35 @@ pub async fn transcribe_audio(
     timeout_secs: u64,
     retry_count: u8,
 ) -> Result<String> {
+    transcribe_input(
+        client,
+        api_key,
+        api_base_url,
+        model,
+        AudioInput::wav(wav_data),
+        language,
+        prompt,
+        timeout_secs,
+        retry_count,
+    )
+    .await
+}
+
+pub async fn transcribe_input(
+    client: &reqwest::Client,
+    api_key: &str,
+    api_base_url: &str,
+    model: &str,
+    audio: AudioInput<'_>,
+    language: Option<&str>,
+    prompt: Option<&str>,
+    timeout_secs: u64,
+    retry_count: u8,
+) -> Result<String> {
     // Dynamic timeout: scale with audio duration so long recordings do not
     // time out. Formula: max(user_setting, max(15, duration_sec * 1.5)).
     // WAV 16-bit mono at 16 kHz = 32 000 bytes/sec.
-    let audio_duration_secs = wav_data.len() as f64 / 32_000.0;
+    let audio_duration_secs = audio.data.len() as f64 / 32_000.0;
     let dynamic_timeout = (audio_duration_secs * 1.5).max(15.0) as u64;
     let timeout = Duration::from_secs(timeout_secs.max(dynamic_timeout));
     log::info!(
@@ -464,16 +490,21 @@ pub async fn transcribe_audio(
 
     if is_mimo_asr(model) {
         let endpoint = mimo_endpoint(api_base_url)?;
-        // Split large files for MiMo API (10MB limit on input_audio.data)
-        const MIMO_MAX_AUDIO_BYTES: usize = 6_000_000; // ~6MB WAV -> ~8MB base64, under 10MB limit
-        let chunks = split_wav_into_chunks(wav_data, MIMO_MAX_AUDIO_BYTES);
+        let chunks = mimo_chunks(audio)?;
         let is_chunked = chunks.len() > 1;
 
         let mut all_texts = Vec::new();
 
         for chunk_data in &chunks {
             for attempt in 0..attempts {
-                let json_body = build_mimo_json(chunk_data, model, language)?;
+                let json_body = build_mimo_json(
+                    AudioInput {
+                        data: chunk_data,
+                        ..audio
+                    },
+                    model,
+                    language,
+                );
                 let response = client
                     .post(endpoint.clone())
                     .header("api-key", api_key)
@@ -520,7 +551,7 @@ pub async fn transcribe_audio(
     } else {
         let endpoint = transcription_endpoint(api_base_url)?;
         for attempt in 0..attempts {
-            let form = build_form(wav_data, model, language, prompt)?;
+            let form = build_form(audio, model, language, prompt)?;
             let response = client
                 .post(endpoint.clone())
                 .bearer_auth(api_key)
@@ -563,6 +594,40 @@ pub async fn transcribe_audio(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloud_import_preserves_audio_format_and_mimo_checks_supported_types() {
+        let bytes = b"audio fixture";
+        let mp3 = AudioInput::from_file(bytes, "clip.MP3").unwrap();
+        assert_eq!(mp3.file_name, "clip.MP3");
+        assert_eq!(mp3.mime, "audio/mpeg");
+        let json = build_mimo_json(mp3, "mimo-v2.5-asr", None);
+        assert!(json
+            .pointer("/messages/0/content/0/input_audio/data")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .starts_with("data:audio/mp3;base64,"));
+        let mp4 = AudioInput::from_file(bytes, "clip.m4a").unwrap();
+        assert_eq!(mp4.mime, "audio/mp4");
+        assert!(mimo_chunks(mp4).is_err());
+    }
+
+    #[test]
+    fn wav_chunks_keep_all_pcm_frames() {
+        let source = generate_silent_wav();
+        let original = parse_wav_data_chunk(&source).unwrap();
+        let chunks = split_wav_into_chunks(&source, 1111).unwrap();
+        assert!(chunks.len() > 1);
+        let combined: Vec<_> = chunks
+            .iter()
+            .flat_map(|chunk| {
+                assert!(chunk.len() <= 1111);
+                parse_wav_data_chunk(chunk).unwrap().samples.iter().copied()
+            })
+            .collect();
+        assert_eq!(combined, original.samples);
+    }
 
     #[test]
     fn test_provider_name() {

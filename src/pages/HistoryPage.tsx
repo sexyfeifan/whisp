@@ -176,6 +176,7 @@ export function HistoryPage(app: AppState) {
   if (!settings) return null;
 
   const local = settings.transcription_use_local_model;
+  const mimo = settings.model.trim().toLowerCase() === "mimo-v2.5-asr";
   const vocabularyTerm = (vocabularyDraft ?? "").trim().normalize("NFC");
   const existingTerm = settings.vocabulary.some((term) => term.trim().normalize("NFC").toLowerCase() === vocabularyTerm.toLowerCase());
   const saveVocabularyTerm = async () => {
@@ -237,7 +238,7 @@ export function HistoryPage(app: AppState) {
       <input
         ref={fileInputRef}
         type="file"
-        accept={local ? ".wav" : ".wav,.mp3,.m4a,.ogg,.flac,.webm,.aac,.wma,.opus"}
+        accept={local ? ".wav" : mimo ? ".wav,.mp3" : ".wav,.mp3,.m4a,.ogg,.flac,.webm,.aac,.wma,.opus"}
         hidden
         onChange={handleFileSelected}
       />

@@ -32,22 +32,22 @@ function SettingsRecordingContent(app: AppState) {
             <div className="flex items-center gap-3">
               <input
                 type="range"
-                min={1}
-                max={30}
+                min={0}
+                max={120}
                 step={1}
-                value={settings.silence_timeout_sec ?? 3}
+                value={settings.silence_timeout_sec}
                 onChange={(e) => updateSettings({ silence_timeout_sec: Number(e.target.value) })}
                 className="flex-1 h-1.5 rounded-full appearance-none cursor-pointer settings-range"
               />
               <span className="text-sm font-mono w-10 text-right" style={{ color: "hsl(var(--ink))" }}>
-                {settings.silence_timeout_sec ?? 3}s
+                {settings.silence_timeout_sec ? settings.silence_timeout_sec + "s" : m.disabled}
               </span>
             </div>
           </div>
           <ToggleRow
             label={m.adaptiveThreshold}
             description={m.adaptiveThresholdDesc}
-            value={settings.adaptive_silence_threshold ?? false}
+            value={settings.adaptive_silence_threshold}
             onChange={(value) => updateSettings({ adaptive_silence_threshold: value })}
           />
           <div>

@@ -1,5 +1,6 @@
 use crate::history::{
-    HistoryEntry, HistoryManager, HistoryStats, HistoryUsage, NewHistoryEntry, STATUS_FAILED, STATUS_SUCCESS,
+    sanitize_csv_field, HistoryEntry, HistoryManager, HistoryStats, HistoryUsage, NewHistoryEntry, STATUS_FAILED,
+    STATUS_SUCCESS,
 };
 use crate::paste::EnigoState;
 use crate::settings::{self, AppSettings};
@@ -22,7 +23,6 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_clipboard_manager::ClipboardExt;
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 #[derive(Serialize)]
 pub struct UpdateInfo {
@@ -32,15 +32,7 @@ pub struct UpdateInfo {
     pub release_url: String,
     pub release_notes: String,
     pub published_at: String,
-    pub assets: Vec<ReleaseAsset>,
     pub error: String,
-}
-
-#[derive(Serialize)]
-pub struct ReleaseAsset {
-    pub name: String,
-    pub url: String,
-    pub size: u64,
 }
 
 #[tauri::command]
@@ -165,6 +157,13 @@ pub async fn validate_api_key(
     api_base_url: String,
     model: String,
 ) -> Result<(), String> {
+    let current = settings::get_settings();
+    if !api_key.trim().is_empty()
+        && api_key.trim() == current.api_key.trim()
+        && !settings::same_origin(&current.api_base_url, &api_base_url)
+    {
+        return Err("Enter the API key issued by the new transcription service.".into());
+    }
     log::info!("API key validation requested");
     let client = app
         .try_state::<reqwest::Client>()
@@ -178,9 +177,7 @@ pub async fn validate_api_key(
 pub fn pause_shortcut(app: AppHandle) {
     crate::hotkey::pause();
     let settings = settings::get_settings();
-    if let Ok(shortcut) = settings.shortcut.parse::<Shortcut>() {
-        let _ = app.global_shortcut().unregister(shortcut);
-    }
+    crate::shortcut::unregister_shortcut(&app, &settings.shortcut);
     log::info!("Shortcuts paused for capture");
 }
 
@@ -338,14 +335,16 @@ pub fn clear_global_record_hotkey(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub fn save_overlay_position(x: f64, y: f64) {
-    let mut s = settings::get_settings();
-    s.overlay_x = Some(x);
-    s.overlay_y = Some(y);
-    let _ = settings::save_settings(&s);
+    if let Err(error) = settings::save_overlay_position(x, y) {
+        log::warn!("Could not save overlay position: {error}");
+    }
 }
 
 #[tauri::command]
 pub fn initialize_enigo(app: AppHandle) -> Result<(), String> {
+    if !crate::shortcut::supported() {
+        return Ok(());
+    }
     if !crate::paste::is_accessibility_trusted() {
         return Err("Accessibility not granted".into());
     }
@@ -390,14 +389,6 @@ pub fn export_history(history: State<'_, Arc<HistoryManager>>) -> Result<String,
 }
 
 /// Prevent CSV formula injection by prefixing dangerous leading chars with a single quote.
-fn sanitize_csv_field(field: &str) -> String {
-    if field.starts_with(['=', '+', '-', '@', '\t', '\r']) {
-        format!("'{}", field)
-    } else {
-        field.to_string()
-    }
-}
-
 #[tauri::command]
 pub fn export_history_srt(history: State<'_, Arc<HistoryManager>>, ids: Vec<i64>) -> Result<String, String> {
     history.export_srt(&ids).map_err(|e| e.to_string())
@@ -480,76 +471,30 @@ pub fn discard_pending_recording(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn trigger_sync(app: AppHandle, history: State<'_, Arc<HistoryManager>>) -> Result<serde_json::Value, String> {
-    let settings = crate::settings::get_settings();
-    let device = settings.device_name.clone();
-
-    // Emit 'syncing' status
-    let _ = app.emit(
-        "sync-status",
-        serde_json::json!({
-            "status": "syncing",
-            "details": { "device_name": &device }
-        }),
-    );
-
-    let result = crate::sync::full_sync(history.inner().as_ref(), &device)?;
-
-    // Emit conflict events for each resolved conflict
-    for conflict in &result.conflict_details {
-        let _ = app.emit(
-            "sync-status",
-            serde_json::json!({
-                "status": "conflict",
-                "details": {
-                    "entry_id": conflict.entry_id,
-                    "winner": conflict.winner,
-                    "local_updated_at": conflict.local_updated_at,
-                    "remote_updated_at": conflict.remote_updated_at,
-                    "remote_device": conflict.remote_device,
-                }
-            }),
-        );
+pub async fn trigger_sync(
+    app: AppHandle,
+    history: State<'_, Arc<HistoryManager>>,
+) -> Result<crate::sync::SyncResult, String> {
+    let settings = settings::get_settings();
+    let dir = crate::sync::directory(&settings.sync_dir).map_err(|error| error.to_string())?;
+    let history = history.inner().clone();
+    let result = tauri::async_runtime::spawn_blocking(move || crate::sync::full_sync(&history, &dir))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("{error:#}"));
+    if !result.as_ref().is_ok_and(|result| result.imported == 0) {
+        let _ = app.emit("history-updated", ());
     }
-
-    // Emit 'completed' status
-    let _ = app.emit(
-        "sync-status",
-        serde_json::json!({
-            "status": "completed",
-            "details": {
-                "exported": result.exported,
-                "imported": result.imported,
-                "conflicts_resolved": result.conflicts_resolved,
-                "skipped": result.skipped,
-                "sync_timestamp": result.sync_timestamp,
-            }
-        }),
-    );
-
-    Ok(serde_json::json!({
-        "exported": result.exported,
-        "imported": result.imported,
-        "conflicts_resolved": result.conflicts_resolved,
-        "skipped": result.skipped,
-        "device": result.device_name,
-        "sync_dir": result.sync_dir,
-        "sync_timestamp": result.sync_timestamp,
-    }))
+    result
 }
 
 #[tauri::command]
-pub fn get_sync_status() -> Result<serde_json::Value, String> {
-    let settings = crate::settings::get_settings();
-    let dir = crate::sync::sync_dir();
-    let last_sync = crate::sync::get_last_sync_timestamp(&settings.device_name);
-    Ok(serde_json::json!({
-        "configured": dir.is_some(),
-        "sync_dir": settings.sync_dir,
-        "device_name": settings.device_name,
-        "dir_exists": dir.map(|d| d.exists()).unwrap_or(false),
-        "last_sync_timestamp": last_sync,
-    }))
+pub fn get_sync_status(history: State<'_, Arc<HistoryManager>>) -> Result<Option<i64>, String> {
+    let settings = settings::get_settings();
+    let Ok(dir) = crate::sync::directory(&settings.sync_dir) else {
+        return Ok(None);
+    };
+    history.sync_timestamp(&dir).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -617,12 +562,12 @@ pub async fn retry_transcription(
             .ok_or("HTTP client not initialized")?;
         let lang = (settings.language != "auto").then_some(settings.language.as_str());
         let prompt = crate::local_transcription::transcription_prompt(&settings);
-        let text = transcribe::transcribe_audio(
+        let text = transcribe::transcribe_input(
             &client,
             &settings.api_key,
             &settings.api_base_url,
             &settings.model,
-            &wav_data,
+            transcribe::AudioInput::from_file(&wav_data, audio_path).map_err(|error| error.to_string())?,
             lang,
             (!prompt.is_empty()).then_some(prompt.as_str()),
             settings.request_timeout_sec,
@@ -788,11 +733,6 @@ fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 #[tauri::command]
-pub fn get_target_arch() -> String {
-    std::env::consts::ARCH.to_string()
-}
-
-#[tauri::command]
 pub async fn check_for_updates(app: AppHandle) -> UpdateInfo {
     log::info!("Update check requested");
     let current_version = env!("CARGO_PKG_VERSION").to_string();
@@ -828,7 +768,6 @@ pub async fn check_for_updates(app: AppHandle) -> UpdateInfo {
                         release_url: String::new(),
                         release_notes: String::new(),
                         published_at: String::new(),
-                        assets: vec![],
                         error: e.to_string(),
                     };
                 }
@@ -845,7 +784,6 @@ pub async fn check_for_updates(app: AppHandle) -> UpdateInfo {
                     release_url: String::new(),
                     release_notes: String::new(),
                     published_at: String::new(),
-                    assets: vec![],
                     error: format!("HTTP {}", resp.status()),
                 };
             }
@@ -873,22 +811,9 @@ pub async fn check_for_updates(app: AppHandle) -> UpdateInfo {
         let tag = release["tag_name"].as_str().unwrap_or("");
         let latest = tag.trim_start_matches('v').to_string();
         let has_update = matches!(compare_versions(&latest, &current_version), std::cmp::Ordering::Greater);
-        let release_url = release["html_url"].as_str().unwrap_or("").to_string();
+        let release_url = format!("https://github.com/{github_repo}/releases/latest");
         let release_notes = release["body"].as_str().unwrap_or("").to_string();
         let published_at = release["published_at"].as_str().unwrap_or("").to_string();
-        let assets: Vec<ReleaseAsset> = release["assets"]
-            .as_array()
-            .map(|arr| {
-                arr.iter()
-                    .map(|a| ReleaseAsset {
-                        name: a["name"].as_str().unwrap_or("").to_string(),
-                        url: a["browser_download_url"].as_str().unwrap_or("").to_string(),
-                        size: a["size"].as_u64().unwrap_or(0),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-
         return UpdateInfo {
             has_update,
             current_version,
@@ -896,7 +821,6 @@ pub async fn check_for_updates(app: AppHandle) -> UpdateInfo {
             release_url,
             release_notes,
             published_at,
-            assets,
             error: String::new(),
         };
     }
@@ -908,7 +832,6 @@ pub async fn check_for_updates(app: AppHandle) -> UpdateInfo {
         release_url: String::new(),
         release_notes: String::new(),
         published_at: String::new(),
-        assets: vec![],
         error: "No releases found".to_string(),
     }
 }
@@ -1082,20 +1005,7 @@ pub async fn batch_transcribe(
             Some(config) => crate::local_transcription::transcribe_wav(wav_data, config.clone())
                 .await
                 .map(|result| result.text),
-            None => {
-                crate::transcribe::transcribe_audio(
-                    &client,
-                    &settings.api_key,
-                    &settings.api_base_url,
-                    &settings.model,
-                    &wav_data,
-                    lang,
-                    (!prompt.is_empty()).then_some(prompt.as_str()),
-                    settings.request_timeout_sec,
-                    settings.retry_count,
-                )
-                .await
-            }
+            None => transcribe_import(&client, &settings, &file_name, &wav_data, lang, &prompt).await,
         };
         match result {
             Ok(text) => {
@@ -1124,14 +1034,17 @@ pub async fn batch_transcribe(
                     polished_text: None,
                     recorded_at: 0,
                 };
-                let _ = history.add_entry(&entry);
+                let save_error = history
+                    .add_entry(&entry)
+                    .err()
+                    .map(|error| history_save_error(&settings.ui_language, &error));
 
                 let result = BatchFileResult {
                     file_path: file_path.clone(),
                     file_name: file_name.clone(),
-                    success: true,
+                    success: save_error.is_none(),
                     text: Some(text),
-                    error: None,
+                    error: save_error.clone(),
                     duration_ms,
                 };
                 let _ = app.emit(
@@ -1141,8 +1054,8 @@ pub async fn batch_transcribe(
                         total,
                         file_name: file_name.clone(),
                         file_path: file_path.clone(),
-                        status: "success".to_string(),
-                        error: None,
+                        status: if save_error.is_none() { "success" } else { "failed" }.to_string(),
+                        error: save_error,
                     },
                 );
                 results.push(result);
@@ -1232,6 +1145,7 @@ pub fn export_settings_json() -> Result<String, String> {
         "retry_count": s.retry_count,
         "silence_timeout_sec": s.silence_timeout_sec,
         "silence_threshold": s.silence_threshold,
+        "adaptive_silence_threshold": s.adaptive_silence_threshold,
         "trim_silence_enabled": s.trim_silence_enabled,
         "whisper_prompt": s.whisper_prompt,
         "whisper_config_json": s.whisper_config_json,
@@ -1252,6 +1166,12 @@ pub fn export_settings_json() -> Result<String, String> {
 }
 
 fn import_transcription_preferences(s: &mut AppSettings, settings: &serde_json::Map<String, serde_json::Value>) {
+    if let Some(value) = settings
+        .get("adaptive_silence_threshold")
+        .and_then(serde_json::Value::as_bool)
+    {
+        s.adaptive_silence_threshold = value;
+    }
     if let Some(value) = settings
         .get("transcription_use_local_model")
         .and_then(serde_json::Value::as_bool)
@@ -1378,122 +1298,6 @@ pub fn import_settings_json(app: AppHandle, json: String) -> Result<String, Stri
 
     log::info!("Settings imported successfully");
     Ok("Settings imported successfully".to_string())
-}
-
-#[tauri::command]
-pub async fn download_and_install_update(app: AppHandle, url: String, filename: String) -> Result<String, String> {
-    use std::io::Write;
-
-    let safe_filename = std::path::Path::new(&filename)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| "Invalid update filename".to_string())?
-        .to_string();
-
-    let client = app
-        .try_state::<reqwest::Client>()
-        .map(|s| (*s).clone())
-        .unwrap_or_else(reqwest::Client::new);
-
-    log::info!("Downloading update from: {}", url);
-
-    let resp = client
-        .get(&url)
-        .timeout(std::time::Duration::from_secs(600))
-        .send()
-        .await
-        .map_err(|e| format!("Download failed: {}", e))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("Download failed with HTTP {}", resp.status()));
-    }
-
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("Failed to read download: {}", e))?;
-
-    // Save to user's Downloads folder
-    let downloads_dir = dirs::download_dir()
-        .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
-        .unwrap_or_else(std::env::temp_dir);
-
-    let file_path = downloads_dir.join(&safe_filename);
-    let mut file = std::fs::File::create(&file_path).map_err(|e| format!("Failed to create file: {}", e))?;
-    file.write_all(&bytes)
-        .map_err(|e| format!("Failed to write file: {}", e))?;
-
-    log::info!("Update downloaded to: {}", file_path.display());
-
-    // Auto-open the installer
-    let s = settings::get_settings();
-    let lang = &s.ui_language;
-
-    #[cfg(target_os = "macos")]
-    {
-        if safe_filename.ends_with(".dmg") {
-            let _ = std::process::Command::new("open").arg(&file_path).spawn();
-            return Ok(tr(
-                lang,
-                &format!(
-                    "已下载到 {}，安装窗口即将打开。请将 Whisp 拖入 Applications 完成更新。",
-                    file_path.display()
-                ),
-                &format!(
-                    "Downloaded to {}. The installer should open automatically. Drag Whisp to Applications to update.",
-                    file_path.display()
-                ),
-                &format!(
-                    "ダウンロード完了: {}。インストーラーが開きます。Whisp を Applications にドラッグしてください。",
-                    file_path.display()
-                ),
-                &format!(
-                    "다운로드 완료: {}. 설치 창이 열립니다. Whisp를 Applications로 드래그하여 업데이트하세요.",
-                    file_path.display()
-                ),
-            ));
-        }
-        let _ = std::process::Command::new("open").arg(&file_path).spawn();
-        return Ok(tr(
-            lang,
-            &format!("已下载并打开: {}", file_path.display()),
-            &format!("Downloaded and opened: {}", file_path.display()),
-            &format!("ダウンロードして開きました: {}", file_path.display()),
-            &format!("다운로드 및 열기 완료: {}", file_path.display()),
-        ));
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", &file_path.to_string_lossy().to_string()])
-            .spawn();
-        return Ok(tr(
-            lang,
-            &format!("已下载到 {}，安装程序即将启动。", file_path.display()),
-            &format!(
-                "Downloaded to {}. The installer should launch shortly.",
-                file_path.display()
-            ),
-            &format!(
-                "ダウンロード完了: {}。インストーラーが起動します。",
-                file_path.display()
-            ),
-            &format!("다운로드 완료: {}. 설치 프로그램이 곧 시작됩니다.", file_path.display()),
-        ));
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        return Ok(tr(
-            lang,
-            &format!("已下载到: {}", file_path.display()),
-            &format!("Downloaded to: {}", file_path.display()),
-            &format!("ダウンロード完了: {}", file_path.display()),
-            &format!("다운로드 완료: {}", file_path.display()),
-        ));
-    }
 }
 
 // --- Offline Whisper Engine Commands ---
@@ -1630,10 +1434,10 @@ pub async fn download_whisper_model(app: AppHandle, model_name: String) -> Resul
 
     log::info!("Downloading Whisper model: {}", model_name);
 
-    let client = app
-        .try_state::<reqwest::Client>()
-        .map(|s| (*s).clone())
-        .unwrap_or_else(reqwest::Client::new);
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .build()
+        .map_err(|error| error.to_string())?;
 
     // Resolve URL
     let url = if let Some((_, url, _, _, _, _, _)) =
@@ -1801,7 +1605,7 @@ pub fn export_full_backup(history: State<'_, Arc<HistoryManager>>, target_path: 
     use std::io::Write;
 
     let settings = settings::get_settings();
-    let settings_json = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
+    let settings_json = serde_json::to_string_pretty(&settings.without_credentials()).map_err(|e| e.to_string())?;
 
     let entries = history.get_entries().map_err(|e| e.to_string())?;
     let history_json = serde_json::to_string_pretty(&entries).map_err(|e| e.to_string())?;
@@ -1919,7 +1723,11 @@ pub fn import_full_backup(
                 if let Some(v) = obj.get("api_base_url").and_then(|v| v.as_str()) {
                     s.api_base_url = v.to_string();
                 }
-                if let Some(v) = obj.get("api_key").and_then(|v| v.as_str()) {
+                if let Some(v) = obj
+                    .get("api_key")
+                    .and_then(|v| v.as_str())
+                    .filter(|v| !v.trim().is_empty())
+                {
                     s.api_key = v.to_string();
                 }
                 if let Some(v) = obj.get("model").and_then(|v| v.as_str()) {
@@ -1976,7 +1784,11 @@ pub fn import_full_backup(
                 if let Some(v) = obj.get("ai_polish_api_url").and_then(|v| v.as_str()) {
                     s.ai_polish_api_url = v.to_string();
                 }
-                if let Some(v) = obj.get("ai_polish_api_key").and_then(|v| v.as_str()) {
+                if let Some(v) = obj
+                    .get("ai_polish_api_key")
+                    .and_then(|v| v.as_str())
+                    .filter(|v| !v.trim().is_empty())
+                {
                     s.ai_polish_api_key = v.to_string();
                 }
                 if let Some(v) = obj.get("ai_polish_model").and_then(|v| v.as_str()) {
@@ -2208,22 +2020,12 @@ pub async fn generate_summary(
     let entry = entries.first().ok_or_else(|| "Entry not found".to_string())?;
 
     let settings = settings::get_settings();
-    // Use summary-specific API key/URL if set, otherwise fall back to main transcription key/URL
-    let summary_api_key = if settings.summary_api_key.trim().is_empty() {
-        settings.api_key.clone()
-    } else {
-        settings.summary_api_key.clone()
-    };
-    let summary_api_base_url = if settings.summary_api_base_url.trim().is_empty() {
-        settings.api_base_url.clone()
-    } else {
-        settings.summary_api_base_url.clone()
-    };
+    let (summary_api_key, summary_api_base_url) = settings.summary_credentials();
     let config = crate::summary::SummaryConfig {
         enabled: settings.summary_enabled,
         model: settings.summary_model.clone(),
-        api_key: summary_api_key,
-        api_base_url: summary_api_base_url,
+        api_key: summary_api_key.to_string(),
+        api_base_url: summary_api_base_url.to_string(),
         language: settings.ui_language.clone(),
     };
 
@@ -2235,13 +2037,63 @@ pub async fn generate_summary(
 // --- Streaming Recording ---
 
 #[tauri::command]
-pub fn start_streaming_recording(app: AppHandle) -> Result<(), String> {
-    crate::streaming::start_streaming_recording(&app).map_err(|e| e.to_string())
+pub async fn start_streaming_recording(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || crate::start_recording(&app, false))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-pub fn stop_streaming_recording(app: AppHandle) -> Result<(), String> {
-    crate::streaming::stop_streaming_recording(&app).map_err(|e| e.to_string())
+pub async fn stop_streaming_recording(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || crate::stop_and_transcribe(&app, None))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn cancel_current_recording(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || crate::cancel_recording(&app))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn global_shortcuts_supported() -> bool {
+    crate::shortcut::supported()
+}
+
+async fn transcribe_import(
+    client: &reqwest::Client,
+    settings: &AppSettings,
+    filename: &str,
+    data: &[u8],
+    language: Option<&str>,
+    prompt: &str,
+) -> anyhow::Result<String> {
+    let audio = crate::transcribe::AudioInput::from_file(data, filename)?;
+    crate::transcribe::transcribe_input(
+        client,
+        &settings.api_key,
+        &settings.api_base_url,
+        &settings.model,
+        audio,
+        language,
+        (!prompt.is_empty()).then_some(prompt),
+        settings.request_timeout_sec,
+        settings.retry_count,
+    )
+    .await
+}
+
+fn history_save_error(language: &str, error: &anyhow::Error) -> String {
+    log::error!("Failed to save file transcription: {error}");
+    tr(
+        language,
+        "录音已转写，但无法保存到历史记录。",
+        "Transcription completed, but it could not be saved to History.",
+        "文字起こしが完了しましたが、履歴に保存できませんでした。",
+        "전사는 완료되었지만 기록에 저장할 수 없습니다.",
+    )
 }
 
 /// Transcribe an uploaded audio file (base64-encoded) and optionally polish the result.
@@ -2288,18 +2140,7 @@ pub async fn transcribe_file(
             .map(|result| result.text);
         (result, model, "Local Whisper".to_string(), String::new(), language)
     } else {
-        let result = crate::transcribe::transcribe_audio(
-            &client,
-            &settings.api_key,
-            &settings.api_base_url,
-            &settings.model,
-            &wav_data,
-            lang,
-            (!prompt.is_empty()).then_some(prompt.as_str()),
-            settings.request_timeout_sec,
-            settings.retry_count,
-        )
-        .await;
+        let result = transcribe_import(&client, &settings, &file_name, &wav_data, lang, &prompt).await;
         (
             result,
             settings.model.clone(),
@@ -2380,10 +2221,9 @@ pub async fn transcribe_file(
                 recorded_at: 0,
             };
 
-            if let Err(e) = history.add_entry(&entry) {
-                log::error!("Failed to save history: {}", e);
-            }
-            let _ = history.cleanup_old_audio(settings.audio_retention_limit);
+            history
+                .add_entry(&entry)
+                .map_err(|error| history_save_error(&settings.ui_language, &error))?;
             let _ = app.emit("history-updated", ());
 
             Ok(final_text)

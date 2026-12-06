@@ -11,6 +11,7 @@ type AudioQualityLevel = "good" | "ok" | "poor" | "silent";
 
 const params = new URLSearchParams(window.location.search);
 const lang = params.get("lang") ?? "zh-CN";
+const manualControls = params.get("controls") === "true";
 const subtitleStyle = params.get("subtitleStyle") ?? "white-black";
 
 const STRINGS = {
@@ -24,6 +25,8 @@ const STRINGS = {
   confirmTranscribe: lang === "en" ? "Transcribe" : lang === "ja" ? "文字起こし" : "转写",
   discard: lang === "en" ? "Discard" : lang === "ja" ? "破棄" : "丢弃",
   duration: lang === "en" ? "Duration" : lang === "ja" ? "長さ" : "时长",
+  stop: { en: "Stop", ja: "停止", ko: "정지" }[lang] ?? "停止",
+  cancel: { en: "Cancel", ja: "キャンセル", ko: "취소" }[lang] ?? "取消",
   captionsPaused: {
     en: "Captions paused · Still recording",
     ja: "字幕を一時停止・録音中",
@@ -299,7 +302,16 @@ function Overlay() {
   }, [state]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button === 0) getCurrentWindow().startDragging();
+    if (e.button === 0 && !(e.target as HTMLElement).closest("button")) getCurrentWindow().startDragging();
+  };
+
+  const runRecordingAction = async (command: "stop_streaming_recording" | "cancel_current_recording") => {
+    try {
+      await invoke(command);
+    } catch (error) {
+      setErrorMsg(String(error));
+      setState("error");
+    }
   };
 
   const handleConfirm = async () => {
@@ -394,6 +406,18 @@ function Overlay() {
             <ThinkingOrb state="searching" size={64} speed={0.6} theme="auto" />
             <canvas ref={canvasRef} className="wave-canvas" style={{ width: 100, height: CANVAS_HEIGHT }} />
             <span className="orb-timer">{elapsedSec}s</span>
+            {manualControls && (
+              <div className="preview-actions">
+                <button type="button" className="preview-btn preview-btn-confirm"
+                  onClick={() => void runRecordingAction("stop_streaming_recording")}>
+                  {STRINGS.stop}
+                </button>
+                <button type="button" className="preview-btn preview-btn-discard"
+                  onClick={() => void runRecordingAction("cancel_current_recording")}>
+                  {STRINGS.cancel}
+                </button>
+              </div>
+            )}
             {audioQuality && (
               <span
                 className="quality-dot"

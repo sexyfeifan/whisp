@@ -13,6 +13,67 @@ pub struct RecordedAudio {
     pub sample_rate: u32,
 }
 
+const VAD_FRAME_SIZE: usize = 512;
+
+pub struct CaptureOptions {
+    pub silence_timeout_sec: u64,
+    pub silence_threshold: f32,
+    pub adaptive_silence_threshold: bool,
+    pub streaming: bool,
+}
+
+struct CaptureBuffer {
+    samples: Vec<f32>,
+    processed: usize,
+    silent_samples: u64,
+    silence_limit: u64,
+    speech_seen: bool,
+    sample_rate: u32,
+    vad: VadDetector,
+}
+
+impl CaptureBuffer {
+    fn new(options: &CaptureOptions, sample_rate: u32) -> Self {
+        Self {
+            samples: Vec::new(),
+            processed: 0,
+            silent_samples: 0,
+            silence_limit: options.silence_timeout_sec.saturating_mul(u64::from(sample_rate)),
+            speech_seen: false,
+            sample_rate,
+            vad: VadDetector::new(options.silence_threshold, options.adaptive_silence_threshold),
+        }
+    }
+
+    fn append(&mut self, chunk: &[f32]) -> Option<f32> {
+        self.samples.extend_from_slice(chunk);
+        let mut level = None;
+        for frame in self.samples[self.processed..].chunks_exact(VAD_FRAME_SIZE) {
+            self.processed += frame.len();
+            let started_speech = self.vad.process_frame(frame);
+            self.speech_seen |= started_speech;
+            if self.vad.is_speech_active() {
+                self.silent_samples = 0;
+            } else if self.speech_seen && self.processed as u64 >= u64::from(self.sample_rate) * 3 {
+                self.silent_samples += frame.len() as u64;
+            }
+            level = Some(compute_rms(frame).min(1.0));
+        }
+        level
+    }
+
+    fn should_stop(&self) -> bool {
+        self.silence_limit > 0 && self.silent_samples >= self.silence_limit
+    }
+
+    fn finish(self) -> RecordedAudio {
+        RecordedAudio {
+            samples: self.samples,
+            sample_rate: self.sample_rate,
+        }
+    }
+}
+
 enum Cmd {
     Stop(mpsc::Sender<RecordedAudio>),
     Cancel,
@@ -61,7 +122,7 @@ impl AudioRecorder {
         (samples, rate)
     }
 
-    pub fn start(&self, app_handle: AppHandle, silence_timeout_sec: u64, _silence_threshold: f32) -> Result<()> {
+    pub fn start(&self, app_handle: AppHandle, options: CaptureOptions) -> Result<()> {
         if self.is_recording() {
             return Ok(());
         }
@@ -76,8 +137,7 @@ impl AudioRecorder {
         // Clear streaming buffer and reset VAD flag
         {
             let mut buf = streaming_buf.lock().unwrap_or_else(|e| e.into_inner());
-            buf.0.clear();
-            buf.1 = 0;
+            *buf = (Vec::new(), 0);
         }
         {
             let mut vad_flag = vad_active_flag.lock().unwrap_or_else(|e| e.into_inner());
@@ -138,176 +198,37 @@ impl AudioRecorder {
             let _ = ready_tx.send(());
             drop(ready_tx);
 
-            let mut buffer: Vec<f32> = Vec::new();
-            let mut total_chunks: u64 = 0;
-            let mut last_streaming_write: usize = 0;
-
-            // Silence auto-stop tracking: count consecutive silent 512-sample chunks
-            let silence_chunks_limit = if silence_timeout_sec == 0 {
-                u64::MAX
-            } else {
-                // chunks are emitted ~every 512 samples
-                (silence_timeout_sec * sample_rate as u64) / 512
-            };
-            let mut silent_chunks: u64 = 0;
-            // Don't start silence detection until at least 3 seconds of audio
-            // This prevents brief pauses during speech from triggering auto-stop
-            let min_chunks_before_silence = (sample_rate as u64 * 3) / 512;
-
-            // VAD detector with adaptive threshold
-            let mut vad = VadDetector::new(512);
-
-            // Pre-recording buffer: keep the last 0.5 seconds of audio so we
-            // can prepend it when speech is first detected.
-            let pre_buf_samples = (sample_rate as usize / 2) as usize; // 0.5 s
-            let mut pre_recording_buf = PreRecordingBuffer::new(pre_buf_samples);
-            let mut speech_started = false;
-            let mut final_buffer: Vec<f32> = Vec::new();
-
-            let drain_audio = |audio_rx: &mpsc::Receiver<Vec<f32>>,
-                               buffer: &mut Vec<f32>,
-                               app_handle: &AppHandle,
-                               silent_chunks: &mut u64,
-                               total_chunks: &mut u64,
-                               vad: &mut VadDetector,
-                               pre_recording_buf: &mut PreRecordingBuffer,
-                               speech_started: &mut bool,
-                               final_buffer: &mut Vec<f32>,
-                               vad_active_flag: &Arc<Mutex<bool>>| {
+            let mut capture = CaptureBuffer::new(&options, sample_rate);
+            let drain_audio = |capture: &mut CaptureBuffer| {
                 while let Ok(chunk) = audio_rx.try_recv() {
-                    buffer.extend_from_slice(&chunk);
-
-                    // Emit RMS level every ~512 new samples (modulo check detects
-                    // when buffer crosses a 512-sample boundary; chunk.len() guard prevents
-                    // duplicate emissions for small chunks)
-                    if buffer.len() % 512 < chunk.len() {
-                        *total_chunks += 1;
-                        let recent = &buffer[buffer.len().saturating_sub(512)..];
-                        let rms = (recent.iter().map(|s| s * s).sum::<f32>() / recent.len() as f32).sqrt();
-                        let _ = app_handle.emit("audio-level", rms.min(1.0));
-
-                        // Feed frame into VAD
-                        if !*speech_started {
-                            // During calibration, process_frame collects noise
-                            // samples and always returns false.
-                            let speech_onset = vad.process_frame(recent);
-
-                            if speech_onset {
-                                // Speech onset detected — flush the pre-recording
-                                // buffer (samples *before* this frame) into
-                                // final_buffer, then mark speech as started.
-                                *speech_started = true;
-                                let pre = pre_recording_buf.take();
-                                log::info!("VAD: speech started, prepended {} pre-speech samples", pre.len());
-                                final_buffer.extend_from_slice(&pre);
-                            } else {
-                                // Pre-speech: keep a rolling buffer of recent audio
-                                pre_recording_buf.push(recent);
-                            }
-                        } else {
-                            // Already in speech — just track VAD state
-                            let _ = vad.process_frame(recent);
-                        }
-
-                        // Update shared VAD speech-active flag for streaming pipeline
-                        if let Ok(mut flag) = vad_active_flag.lock() {
-                            *flag = vad.is_speech_active();
-                        }
-
-                        // Only count silence after minimum recording duration
-                        if *total_chunks > min_chunks_before_silence && *speech_started {
-                            if !vad.is_speech_active() {
-                                *silent_chunks += 1;
-                            } else {
-                                *silent_chunks = 0;
-                            }
-                        }
+                    if let Some(level) = capture.append(&chunk) {
+                        let _ = app_handle.emit("audio-level", level);
+                        *vad_active_flag.lock().unwrap_or_else(|error| error.into_inner()) =
+                            capture.vad.is_speech_active();
                     }
-
-                    // Once speech has started, accumulate into final buffer
-                    if *speech_started {
-                        final_buffer.extend_from_slice(&chunk);
+                    if options.streaming {
+                        let mut buffer = streaming_buf.lock().unwrap_or_else(|error| error.into_inner());
+                        buffer.0.extend_from_slice(&chunk);
+                        buffer.1 = sample_rate;
                     }
                 }
             };
 
             loop {
-                // Drain audio data
-                drain_audio(
-                    &audio_rx,
-                    &mut buffer,
-                    &app_handle,
-                    &mut silent_chunks,
-                    &mut total_chunks,
-                    &mut vad,
-                    &mut pre_recording_buf,
-                    &mut speech_started,
-                    &mut final_buffer,
-                    &vad_active_flag,
-                );
-
-                // Copy new samples to streaming buffer for real-time transcription
-                if buffer.len() > last_streaming_write {
-                    if let Ok(mut sb) = streaming_buf.lock() {
-                        sb.0.extend_from_slice(&buffer[last_streaming_write..]);
-                        sb.1 = sample_rate;
-                    }
-                    last_streaming_write = buffer.len();
-                }
-
-                // Silence auto-stop (only after speech has started)
-                if speech_started && silent_chunks >= silence_chunks_limit {
+                drain_audio(&mut capture);
+                if capture.should_stop() {
                     log::info!("Silence timeout reached, auto-stopping recording");
-                    drain_audio(
-                        &audio_rx,
-                        &mut buffer,
-                        &app_handle,
-                        &mut silent_chunks,
-                        &mut total_chunks,
-                        &mut vad,
-                        &mut pre_recording_buf,
-                        &mut speech_started,
-                        &mut final_buffer,
-                        &vad_active_flag,
-                    );
-                    let audio = RecordedAudio {
-                        samples: std::mem::take(&mut final_buffer),
-                        sample_rate,
-                    };
-                    let _ = auto_stop_tx.send(audio);
+                    let _ = auto_stop_tx.send(capture.finish());
                     *is_recording.lock().unwrap_or_else(|e| e.into_inner()) = false;
                     let _ = app_handle.emit("silence-auto-stop", ());
                     break;
                 }
 
-                // Check commands (blocking with timeout instead of polling)
                 match cmd_rx.recv_timeout(std::time::Duration::from_millis(5)) {
                     Ok(Cmd::Stop(reply)) => {
-                        // Drain remaining audio before returning
-                        drain_audio(
-                            &audio_rx,
-                            &mut buffer,
-                            &app_handle,
-                            &mut silent_chunks,
-                            &mut total_chunks,
-                            &mut vad,
-                            &mut pre_recording_buf,
-                            &mut speech_started,
-                            &mut final_buffer,
-                            &vad_active_flag,
-                        );
+                        drain_audio(&mut capture);
                         *is_recording.lock().unwrap_or_else(|e| e.into_inner()) = false;
-                        // Use final_buffer (contains pre-speech + speech) if
-                        // speech was detected; otherwise fall back to full buffer
-                        let audio = RecordedAudio {
-                            samples: if speech_started {
-                                std::mem::take(&mut final_buffer)
-                            } else {
-                                std::mem::take(&mut buffer)
-                            },
-                            sample_rate,
-                        };
-                        let _ = reply.send(audio);
+                        let _ = reply.send(capture.finish());
                         break;
                     }
                     Ok(Cmd::Cancel) => {
@@ -371,6 +292,7 @@ impl AudioRecorder {
         }
         *self.cmd_tx.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.auto_stop_rx.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.streaming_buffer.lock().unwrap_or_else(|e| e.into_inner()) = (Vec::new(), 0);
     }
 }
 
@@ -424,14 +346,14 @@ pub fn encode_wav(audio: &RecordedAudio) -> Result<Vec<u8>> {
     Ok(cursor.into_inner())
 }
 
-pub fn trim_silence(audio: &RecordedAudio, floor_threshold: f32, padding_ms: u32) -> RecordedAudio {
+pub fn trim_silence(mut audio: RecordedAudio, floor_threshold: f32, padding_ms: u32) -> RecordedAudio {
     if audio.samples.is_empty() || audio.sample_rate == 0 {
-        return audio.clone();
+        return audio;
     }
 
     let peak = audio.samples.iter().map(|sample| sample.abs()).fold(0.0_f32, f32::max);
     if peak <= floor_threshold {
-        return audio.clone();
+        return audio;
     }
 
     // Adaptive threshold: use the larger of the noise floor (floor_threshold)
@@ -453,18 +375,14 @@ pub fn trim_silence(audio: &RecordedAudio, floor_threshold: f32, padding_ms: u32
     let trimmed_start = start.saturating_sub(padding);
     let trimmed_end = (end + padding + 1).min(audio.samples.len());
 
-    let trimmed = RecordedAudio {
-        samples: audio.samples[trimmed_start..trimmed_end].to_vec(),
-        sample_rate: audio.sample_rate,
-    };
-
-    // If trimming made the audio too short (< 200ms), return the original
+    // Keep enough samples for transcription even if only a short peak is detected.
     let min_samples = (audio.sample_rate as u64 * 200 / 1000) as usize;
-    if trimmed.samples.len() < min_samples {
-        return audio.clone();
+    if trimmed_end - trimmed_start < min_samples {
+        return audio;
     }
-
-    trimmed
+    audio.samples.copy_within(trimmed_start..trimmed_end, 0);
+    audio.samples.truncate(trimmed_end - trimmed_start);
+    audio
 }
 
 /// Calculate the RMS (root mean square) energy of the audio.
@@ -526,8 +444,7 @@ pub struct VadDetector {
     speech_frames: usize,
     /// Count of consecutive frames below threshold
     silence_frames: usize,
-    /// Number of samples per frame (e.g. 512)
-    frame_size: usize,
+    minimum_threshold: f32,
     /// Current state: true = inside a speech segment
     is_speech: bool,
     /// Estimated noise-floor RMS
@@ -546,20 +463,20 @@ impl VadDetector {
     /// Minimum number of consecutive silence frames to declare speech end.
     const SILECE_HANGON: usize = 5;
     /// Floor for the adaptive threshold so quiet environments still work.
-    const MIN_THRESHOLD: f32 = 0.01;
     /// Multiplier applied to the calibrated noise floor.
     const THRESHOLD_MULTIPLIER: f32 = 3.0;
 
-    pub fn new(frame_size: usize) -> Self {
+    pub fn new(minimum_threshold: f32, adaptive: bool) -> Self {
+        let minimum_threshold = minimum_threshold.clamp(0.0, 1.0);
         Self {
-            energy_threshold: Self::MIN_THRESHOLD,
+            energy_threshold: minimum_threshold,
             speech_frames: 0,
             silence_frames: 0,
-            frame_size,
+            minimum_threshold,
             is_speech: false,
             noise_floor: 0.0,
             noise_samples: Vec::with_capacity(Self::CALIBRATION_FRAMES),
-            calibration_complete: false,
+            calibration_complete: !adaptive,
         }
     }
 
@@ -580,7 +497,7 @@ impl VadDetector {
                 sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
                 let p75_idx = (sorted.len() as f32 * 0.75) as usize;
                 self.noise_floor = sorted[p75_idx.min(sorted.len() - 1)];
-                self.energy_threshold = (self.noise_floor * Self::THRESHOLD_MULTIPLIER).max(Self::MIN_THRESHOLD);
+                self.energy_threshold = (self.noise_floor * Self::THRESHOLD_MULTIPLIER).max(self.minimum_threshold);
                 log::info!(
                     "VAD calibration complete: noise_floor={:.4}, threshold={:.4}",
                     self.noise_floor,
@@ -591,7 +508,7 @@ impl VadDetector {
         }
 
         // ── detection phase ──
-        let above = rms >= self.energy_threshold;
+        let above = rms > 0.0 && rms >= self.energy_threshold;
         let was_speech = self.is_speech;
 
         if above {
@@ -653,48 +570,6 @@ fn compute_rms(samples: &[f32]) -> f32 {
 
 // ── Pre-recording buffer ────────────────────────────────────────────────────
 
-/// Rolling buffer that keeps the last N seconds of audio so we can prepend
-/// context before the detected speech onset.
-///
-/// At 16 kHz a 0.5 s buffer = 8 000 samples ≈ 64 KB of f32 — negligible.
-pub struct PreRecordingBuffer {
-    buffer: Vec<f32>,
-    max_samples: usize,
-}
-
-impl PreRecordingBuffer {
-    /// `duration_samples` is the number of samples to retain (e.g. 0.5 s × 16 kHz = 8000).
-    pub fn new(duration_samples: usize) -> Self {
-        Self {
-            buffer: Vec::with_capacity(duration_samples),
-            max_samples: duration_samples,
-        }
-    }
-
-    /// Push new samples into the rolling buffer, discarding the oldest when full.
-    pub fn push(&mut self, samples: &[f32]) {
-        self.buffer.extend_from_slice(samples);
-        if self.buffer.len() > self.max_samples {
-            let excess = self.buffer.len() - self.max_samples;
-            self.buffer.drain(..excess);
-        }
-    }
-
-    /// Consume the buffer, returning the stored samples and resetting the buffer.
-    pub fn take(&mut self) -> Vec<f32> {
-        std::mem::take(&mut self.buffer)
-    }
-
-    /// Current number of buffered samples.
-    pub fn len(&self) -> usize {
-        self.buffer.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.buffer.is_empty()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -706,14 +581,14 @@ mod tests {
     #[test]
     fn test_trim_silence_empty() {
         let audio = make_audio(vec![], 16000);
-        let trimmed = trim_silence(&audio, 0.015, 120);
+        let trimmed = trim_silence(audio.clone(), 0.015, 120);
         assert!(trimmed.samples.is_empty());
     }
 
     #[test]
     fn test_trim_silence_all_silent() {
         let audio = make_audio(vec![0.0; 16000], 16000); // 1s silence
-        let trimmed = trim_silence(&audio, 0.015, 120);
+        let trimmed = trim_silence(audio.clone(), 0.015, 120);
         assert_eq!(trimmed.samples.len(), 16000); // Should return original
     }
 
@@ -724,7 +599,7 @@ mod tests {
         samples.extend(vec![0.5; 16000]); // speech
         samples.extend(vec![0.0; 8000]); // trailing silence
         let audio = make_audio(samples, 16000);
-        let trimmed = trim_silence(&audio, 0.015, 120);
+        let trimmed = trim_silence(audio.clone(), 0.015, 120);
         // Should trim silence but keep padding
         assert!(trimmed.samples.len() < 32000);
         assert!(trimmed.samples.len() > 16000); // speech + padding
@@ -750,7 +625,7 @@ mod tests {
     #[test]
     fn test_trim_silence_zero_sample_rate() {
         let audio = make_audio(vec![0.5; 100], 0);
-        let trimmed = trim_silence(&audio, 0.015, 120);
+        let trimmed = trim_silence(audio.clone(), 0.015, 120);
         assert_eq!(trimmed.samples.len(), 100); // Should return original
     }
 
@@ -853,7 +728,7 @@ mod tests {
 
     #[test]
     fn test_vad_calibration_progress() {
-        let mut vad = VadDetector::new(512);
+        let mut vad = VadDetector::new(0.01, true);
         assert!(!vad.is_calibrated());
         assert_eq!(vad.calibration_progress(), 0.0);
 
@@ -874,7 +749,7 @@ mod tests {
 
     #[test]
     fn test_vad_threshold_adapts_to_noise() {
-        let mut vad = VadDetector::new(512);
+        let mut vad = VadDetector::new(0.01, true);
 
         // Calibrate with very quiet noise (RMS ≈ 0.002)
         for _ in 0..32 {
@@ -888,7 +763,7 @@ mod tests {
 
     #[test]
     fn test_vad_no_speech_during_silence() {
-        let mut vad = VadDetector::new(512);
+        let mut vad = VadDetector::new(0.01, true);
 
         // Calibrate with silence
         for _ in 0..32 {
@@ -905,7 +780,7 @@ mod tests {
 
     #[test]
     fn test_vad_detects_loud_signal_after_calibration() {
-        let mut vad = VadDetector::new(512);
+        let mut vad = VadDetector::new(0.01, true);
 
         // Calibrate with silence
         for _ in 0..32 {
@@ -927,7 +802,7 @@ mod tests {
 
     #[test]
     fn test_vad_speech_end_after_silence() {
-        let mut vad = VadDetector::new(512);
+        let mut vad = VadDetector::new(0.01, true);
 
         // Calibrate with silence
         for _ in 0..32 {
@@ -953,7 +828,7 @@ mod tests {
 
     #[test]
     fn test_vad_onset_returns_true_only_once() {
-        let mut vad = VadDetector::new(512);
+        let mut vad = VadDetector::new(0.01, true);
 
         // Calibrate
         for _ in 0..32 {
@@ -972,7 +847,7 @@ mod tests {
 
     #[test]
     fn test_vad_speech_resumes_after_pause() {
-        let mut vad = VadDetector::new(512);
+        let mut vad = VadDetector::new(0.01, true);
 
         // Calibrate
         for _ in 0..32 {
@@ -1000,63 +875,25 @@ mod tests {
         assert!(vad.is_speech_active());
     }
 
-    // --- PreRecordingBuffer tests ---
-
     #[test]
-    fn test_pre_buffer_basic() {
-        let mut buf = PreRecordingBuffer::new(1000);
-        assert!(buf.is_empty());
-        assert_eq!(buf.len(), 0);
-
-        buf.push(&vec![1.0; 500]);
-        assert_eq!(buf.len(), 500);
-        assert!(!buf.is_empty());
-    }
-
-    #[test]
-    fn test_pre_buffer_rolling_eviction() {
-        let mut buf = PreRecordingBuffer::new(1000);
-
-        // Push 500 samples — buffer at capacity
-        buf.push(&vec![1.0; 500]);
-        assert_eq!(buf.len(), 500);
-
-        // Push 600 more — total would be 1100, but max is 1000
-        buf.push(&vec![2.0; 600]);
-        assert_eq!(buf.len(), 1000);
-
-        // The first 100 of the original 1.0 samples should be evicted
-        let data = buf.take();
-        assert_eq!(data.len(), 1000);
-        // The oldest 100 samples (1.0) are gone, next 400 are 1.0, then 600 are 2.0
-        assert_eq!(data[0], 1.0); // still has old samples
-        assert_eq!(data[399], 1.0); // last of the old
-        assert_eq!(data[400], 2.0); // start of new
-    }
-
-    #[test]
-    fn test_pre_buffer_take_resets() {
-        let mut buf = PreRecordingBuffer::new(1000);
-        buf.push(&vec![1.0; 500]);
-
-        let data = buf.take();
-        assert_eq!(data.len(), 500);
-        assert!(buf.is_empty());
-
-        // Second take should be empty
-        let data2 = buf.take();
-        assert!(data2.is_empty());
-    }
-
-    #[test]
-    fn test_pre_buffer_exact_capacity() {
-        let mut buf = PreRecordingBuffer::new(100);
-        buf.push(&vec![0.5; 100]);
-        assert_eq!(buf.len(), 100);
-
-        // Push exactly at capacity — no eviction needed
-        buf.push(&vec![0.0; 0]);
-        assert_eq!(buf.len(), 100);
+    fn manual_threshold_and_uneven_capture_chunks_drive_silence_detection() {
+        let options = CaptureOptions {
+            silence_timeout_sec: 1,
+            silence_threshold: 0.25,
+            adaptive_silence_threshold: false,
+            streaming: false,
+        };
+        let mut capture = CaptureBuffer::new(&options, 16_000);
+        capture.append(&[0.20; 2048]);
+        assert!(!capture.speech_seen);
+        capture.append(&[0.50; 2048]);
+        assert!(capture.speech_seen);
+        let extra = vec![0.0; 64_000];
+        for chunk in extra.chunks(1000) {
+            capture.append(chunk);
+        }
+        assert!(capture.should_stop());
+        assert_eq!(capture.finish().samples.len(), 68_096);
     }
 
     #[test]

@@ -24,7 +24,11 @@ function SettingsBehaviorContent(app: AppState) {
           title={m.behaviorSettings}
           description={m.behaviorSettingsDesc}
         >
-          <ToggleRow label={m.autoPaste} description={m.autoPasteDesc} value={settings.auto_paste_enabled} onChange={(value) => updateSettings({ auto_paste_enabled: value })} />
+          {app.globalShortcutsSupported ? (
+            <ToggleRow label={m.autoPaste} description={m.autoPasteDesc} value={settings.auto_paste_enabled} onChange={(value) => updateSettings({ auto_paste_enabled: value })} />
+          ) : (
+            <p className="text-xs text-[hsl(var(--steel))]">{m.clipboardOnlySession}</p>
+          )}
           <div>
             <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.pasteDelay}</label>
             <Input type="number" min={50} max={2000} step={50} value={settings.paste_delay_ms} onChange={(event) => updateSettings({ paste_delay_ms: Math.max(50, Number(event.target.value) || 50) })} />

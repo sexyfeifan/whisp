@@ -1,4 +1,4 @@
-import { Moon, Settings, Sun } from "lucide-react";
+import { Mic, Moon, Settings, Sun } from "lucide-react";
 import { useApp, type AppState } from "./hooks/useApp";
 import { OnboardingPage } from "./pages/OnboardingPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -7,8 +7,9 @@ import { HistoryPage } from "./pages/HistoryPage";
 import { Skeleton } from "./components/ui/skeleton";
 import { StatsPage } from "./pages/StatsPage";
 import { AboutPage } from "./pages/AboutPage";
+import { isLinux } from "./lib/constants";
 
-function WorkspaceHeader({ darkMode, setDarkMode, flushAutoSave, setView, m }: AppState) {
+function WorkspaceHeader({ darkMode, setDarkMode, flushAutoSave, setView, startRecording, m }: AppState) {
   const appearanceLabel = darkMode ? m.lightMode : m.darkMode;
 
   return (
@@ -18,6 +19,12 @@ function WorkspaceHeader({ darkMode, setDarkMode, flushAutoSave, setView, m }: A
         Whisp
       </div>
       <div className="workspace-header-actions">
+        {isLinux && (
+          <button type="button" className="workspace-header-button" onClick={() => void startRecording()}>
+            <Mic size={15} aria-hidden="true" />
+            {m.startManualRecording}
+          </button>
+        )}
         <button
           type="button"
           className="workspace-header-button"

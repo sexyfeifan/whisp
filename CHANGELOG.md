@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.24.13 (2026-12-06)
+
+- Restored first-run defaults and repaired saved audio paths after legacy data migration.
+- Scoped API keys to their service origins and enabled the native credential stores. Manual update fallback opens GitHub releases.
+- Verified the original focused input before macOS auto-paste and added recording controls for Wayland.
+- Honored manual and adaptive silence settings and reduced memory use for long recordings.
+- Preserved audio formats on import and surfaced history save failures.
+- Synchronized history edits and deletions using stable record IDs, and escaped formulas in batch CSV exports.
+
+
 ## v2.24.12 (2026-12-02)
 
 - Restored verified in-app updates with a new signing key and update feed

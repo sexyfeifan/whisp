@@ -1,6 +1,7 @@
 use anyhow::{ensure, Context, Result};
 
-use rusqlite::Connection;
+use crate::sync::{SyncEntry, SyncRecord};
+use rusqlite::{Connection, OptionalExtension};
 use rusqlite_migration::{Migrations, M};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
@@ -72,6 +73,43 @@ static MIGRATIONS: &[M] = &[
     ),
     M::up("CREATE INDEX IF NOT EXISTS idx_tags_entry_id ON tags(entry_id);"),
     M::up("CREATE INDEX IF NOT EXISTS idx_tags_tag ON tags(tag);"),
+    M::up(
+        "DROP TRIGGER IF EXISTS transcriptions_au;
+         CREATE TRIGGER transcriptions_au AFTER UPDATE OF text, model, provider, language ON transcriptions BEGIN
+            INSERT INTO transcriptions_fts(transcriptions_fts, rowid, text, model, provider, language)
+            VALUES ('delete', old.id, old.text, old.model, old.provider, old.language);
+            INSERT INTO transcriptions_fts(rowid, text, model, provider, language)
+            VALUES (new.id, new.text, new.model, new.provider, new.language);
+         END;
+         INSERT INTO transcriptions_fts(transcriptions_fts) VALUES ('rebuild');
+         CREATE TABLE history_sync (
+             record_id TEXT PRIMARY KEY NOT NULL,
+             entry_id INTEGER UNIQUE,
+             revision INTEGER NOT NULL,
+             remote_device TEXT NOT NULL DEFAULT '',
+             may_match_legacy INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE TABLE sync_device (device_id TEXT NOT NULL);
+         CREATE TABLE sync_legacy_imports (record_id TEXT PRIMARY KEY NOT NULL);
+         CREATE TABLE sync_status (directory TEXT PRIMARY KEY NOT NULL, synced_at INTEGER NOT NULL);
+         INSERT INTO sync_device VALUES (lower(hex(randomblob(16))));
+         INSERT INTO history_sync (record_id, entry_id, revision, may_match_legacy)
+             SELECT lower(hex(randomblob(16))), id, max(timestamp * 1000, 1), 1 FROM transcriptions;
+         CREATE TRIGGER history_sync_insert AFTER INSERT ON transcriptions BEGIN
+             INSERT INTO history_sync (record_id, entry_id, revision)
+             VALUES (lower(hex(randomblob(16))), new.id, CAST(unixepoch('subsec') * 1000 AS INTEGER));
+         END;
+         CREATE TRIGGER history_sync_update AFTER UPDATE OF text, model, timestamp, duration_ms,
+                provider, language, status, error_message, estimated_cost, polished_text ON transcriptions BEGIN
+             UPDATE history_sync SET revision = max(revision + 1, CAST(unixepoch('subsec') * 1000 AS INTEGER)),
+                 remote_device = '', may_match_legacy = 0 WHERE entry_id = new.id;
+         END;
+         CREATE TRIGGER history_sync_delete AFTER DELETE ON transcriptions BEGIN
+             UPDATE history_sync SET entry_id = NULL,
+                 revision = max(revision + 1, CAST(unixepoch('subsec') * 1000 AS INTEGER)),
+                 remote_device = '', may_match_legacy = 0 WHERE entry_id = old.id;
+         END;",
+    ),
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -243,7 +281,7 @@ impl HistoryManager {
         Self::open(crate::data_dir())
     }
 
-    fn open(data_dir: PathBuf) -> Result<Self> {
+    pub(crate) fn open(data_dir: PathBuf) -> Result<Self> {
         std::fs::create_dir_all(data_dir.join("audio")).context("Could not create Whisp history directories")?;
 
         let db_path = data_dir.join("history.db");
@@ -258,12 +296,13 @@ impl HistoryManager {
         );
 
         // Enable WAL mode for better crash resistance.
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")
             .context("Could not configure Whisp history database journal")?;
 
         Migrations::new(MIGRATIONS.to_vec())
             .to_latest(&mut conn)
             .context("Could not migrate Whisp history database")?;
+        Self::repair_legacy_audio_paths(&mut conn, &data_dir)?;
 
         Ok(Self {
             conn: Mutex::new(conn),
@@ -273,6 +312,38 @@ impl HistoryManager {
 
     pub fn audio_dir(&self) -> PathBuf {
         self.data_dir.join("audio")
+    }
+
+    fn repair_legacy_audio_paths(conn: &mut Connection, data_dir: &Path) -> Result<()> {
+        if !data_dir.ends_with(".whisp") {
+            return Ok(());
+        }
+        let old_audio_dir = data_dir.with_file_name(".nanowhisper").join("audio");
+        let audio_dir = data_dir.join("audio");
+        let transaction = conn.transaction()?;
+        let paths = {
+            let mut statement =
+                transaction.prepare("SELECT DISTINCT audio_path FROM transcriptions WHERE audio_path IS NOT NULL")?;
+            let paths = statement.query_map([], |row| row.get::<_, String>(0))?;
+            paths.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for path in paths {
+            let Ok(relative) = Path::new(&path).strip_prefix(&old_audio_dir) else {
+                continue;
+            };
+            if relative.components().count() != 1 {
+                continue;
+            }
+            let moved_file = audio_dir.join(relative);
+            if moved_file.is_file() {
+                transaction.execute(
+                    "UPDATE transcriptions SET audio_path = ?1 WHERE audio_path = ?2",
+                    rusqlite::params![moved_file.to_string_lossy(), path],
+                )?;
+            }
+        }
+        transaction.commit()?;
+        Ok(())
     }
 
     fn managed_audio_dir(&self) -> Option<PathBuf> {
@@ -295,6 +366,10 @@ impl HistoryManager {
 
     pub fn add_entry(&self, entry: &NewHistoryEntry) -> Result<HistoryEntry> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Self::insert_entry(&conn, entry)
+    }
+
+    fn insert_entry(conn: &Connection, entry: &NewHistoryEntry) -> Result<HistoryEntry> {
         let timestamp = if entry.recorded_at > 0 {
             entry.recorded_at
         } else {
@@ -677,6 +752,11 @@ impl HistoryManager {
         drop(stmt);
         let del_query = format!("DELETE FROM transcriptions WHERE id IN ({})", placeholders);
         conn.execute(&del_query, rusqlite::params_from_iter(ids.iter()))?;
+        self.remove_unreferenced_audio(&conn, paths);
+        Ok(())
+    }
+
+    fn remove_unreferenced_audio(&self, conn: &Connection, paths: Vec<String>) {
         if let Some(audio_dir) = self.managed_audio_dir() {
             for path in paths {
                 let Some(managed_path) = Self::managed_wav_path(&audio_dir, &path) else {
@@ -694,10 +774,12 @@ impl HistoryManager {
                 }
             }
         }
-        Ok(())
     }
 
     pub fn cleanup_old_audio(&self, keep: usize) -> Result<()> {
+        if keep == 0 {
+            return Ok(());
+        }
         let Some(audio_dir) = self.managed_audio_dir() else {
             return Ok(());
         };
@@ -730,71 +812,205 @@ impl HistoryManager {
     }
 
     pub fn clear_all(&self) -> Result<()> {
-        let audio_dir = self.audio_dir();
-        if audio_dir.exists() {
-            let _ = std::fs::remove_dir_all(&audio_dir);
-            let _ = std::fs::create_dir_all(&audio_dir);
-        }
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let paths = {
+            let mut statement =
+                conn.prepare("SELECT DISTINCT audio_path FROM transcriptions WHERE audio_path IS NOT NULL")?;
+            let paths = statement.query_map([], |row| row.get::<_, String>(0))?;
+            paths.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        conn.execute("DELETE FROM transcriptions", [])?;
+        self.remove_unreferenced_audio(&conn, paths);
+        Ok(())
+    }
 
-        // Try DELETE first; if DB is corrupted, drop and recreate tables
-        match conn.execute("DELETE FROM transcriptions", []) {
-            Ok(_) => Ok(()),
-            Err(e) => {
-                log::warn!("DELETE failed ({}), attempting DROP+recreate...", e);
-                // Drop everything in correct order (triggers depend on FTS table)
-                conn.execute_batch(
-                    "DROP TRIGGER IF EXISTS transcriptions_ai;
-                     DROP TRIGGER IF EXISTS transcriptions_ad;
-                     DROP TRIGGER IF EXISTS transcriptions_au;
-                     DROP TABLE IF EXISTS transcriptions_fts;
-                     DROP TABLE IF EXISTS transcriptions;",
-                )?;
-                // Recreate the base table with all columns
-                conn.execute_batch(
-                    "CREATE TABLE IF NOT EXISTS transcriptions (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        text TEXT NOT NULL,
-                        model TEXT NOT NULL,
-                        timestamp INTEGER NOT NULL,
-                        duration_ms INTEGER,
-                        audio_path TEXT,
-                        status TEXT NOT NULL DEFAULT 'success',
-                        error_message TEXT,
-                        provider TEXT NOT NULL DEFAULT 'Unknown',
-                        api_base_url TEXT NOT NULL DEFAULT '',
-                        language TEXT NOT NULL DEFAULT 'auto',
-                        retry_of INTEGER,
-                        asr_duration_sec REAL,
-                        polish_tokens INTEGER,
-                        estimated_cost REAL,
-                        polished_text TEXT
-                    );
-                    CREATE INDEX IF NOT EXISTS idx_transcriptions_timestamp ON transcriptions(timestamp DESC);
-                    CREATE INDEX IF NOT EXISTS idx_transcriptions_status ON transcriptions(status);
-                    CREATE VIRTUAL TABLE IF NOT EXISTS transcriptions_fts USING fts5(
-                        text, model, provider, language,
-                        content='transcriptions', content_rowid='id'
-                    );
-                    CREATE TRIGGER IF NOT EXISTS transcriptions_ai AFTER INSERT ON transcriptions BEGIN
-                        INSERT INTO transcriptions_fts(rowid, text, model, provider, language)
-                        VALUES (new.id, new.text, new.model, new.provider, new.language);
-                    END;
-                    CREATE TRIGGER IF NOT EXISTS transcriptions_ad AFTER DELETE ON transcriptions BEGIN
-                        INSERT INTO transcriptions_fts(transcriptions_fts, rowid, text, model, provider, language)
-                        VALUES('delete', old.id, old.text, old.model, old.provider, old.language);
-                    END;
-                    CREATE TRIGGER IF NOT EXISTS transcriptions_au AFTER UPDATE ON transcriptions BEGIN
-                        INSERT INTO transcriptions_fts(transcriptions_fts, rowid, text, model, provider, language)
-                        VALUES('delete', old.id, old.text, old.model, old.provider, old.language);
-                        INSERT INTO transcriptions_fts(rowid, text, model, provider, language)
-                        VALUES (new.id, new.text, new.model, new.provider, new.language);
-                    END;",
-                )?;
-                log::info!("Database tables recreated after corruption");
-                Ok(())
+    pub(crate) fn sync_device_id(&self) -> Result<String> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(conn.query_row("SELECT device_id FROM sync_device", [], |row| row.get(0))?)
+    }
+
+    pub(crate) fn local_sync_records(&self, device_id: &str) -> Result<Vec<SyncRecord>> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut statement = conn.prepare(
+            "SELECT s.record_id, s.revision, t.id, t.text, t.model, t.timestamp, t.duration_ms,
+                    t.provider, t.language, t.status, t.error_message, t.estimated_cost, t.polished_text
+             FROM history_sync s LEFT JOIN transcriptions t ON s.entry_id = t.id
+             WHERE s.remote_device = ''",
+        )?;
+        let records = statement.query_map([], |row| {
+            let entry = if row.get::<_, Option<i64>>(2)?.is_some() {
+                Some(SyncEntry {
+                    text: row.get(3)?,
+                    model: row.get(4)?,
+                    timestamp: row.get(5)?,
+                    duration_ms: row.get(6)?,
+                    provider: row.get(7)?,
+                    language: row.get(8)?,
+                    status: row.get(9)?,
+                    error_message: row.get(10)?,
+                    estimated_cost: row.get(11)?,
+                    polished_text: row.get(12)?,
+                })
+            } else {
+                None
+            };
+            Ok(SyncRecord {
+                record_id: row.get(0)?,
+                modified_at: row.get(1)?,
+                device_id: device_id.to_string(),
+                entry,
+                legacy: false,
+            })
+        })?;
+        Ok(records.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(crate) fn merge_sync_records<'a>(
+        &self,
+        records: impl IntoIterator<Item = &'a SyncRecord>,
+        device_id: &str,
+    ) -> Result<usize> {
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let transaction = conn.transaction()?;
+        let mut audio_to_remove = Vec::new();
+        let mut applied = 0;
+        for record in records {
+            let current = transaction
+                .query_row(
+                    "SELECT entry_id, revision, remote_device FROM history_sync WHERE record_id = ?1",
+                    [&record.record_id],
+                    |row| {
+                        Ok((
+                            row.get::<_, Option<i64>>(0)?,
+                            row.get::<_, i64>(1)?,
+                            row.get::<_, String>(2)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            if record.legacy {
+                let new = transaction.execute(
+                    "INSERT OR IGNORE INTO sync_legacy_imports VALUES (?1)",
+                    [&record.record_id],
+                )? != 0;
+                if !new || current.is_some() {
+                    continue;
+                }
+                if let Some(entry) = &record.entry {
+                    let (matched_id, duplicate): (Option<i64>, bool) = transaction.query_row(
+                        "SELECT CASE WHEN COUNT(*) = 1 AND min(s.may_match_legacy) = 1 THEN min(t.id) END,
+                                COUNT(*) > 0
+                         FROM transcriptions t JOIN history_sync s ON t.id = s.entry_id
+                         WHERE t.timestamp=?1 AND t.text=?2 AND t.model=?3 AND t.provider=?4 AND t.language=?5
+                           AND t.status=?6 AND t.polished_text IS ?7 AND t.duration_ms IS ?8",
+                        rusqlite::params![
+                            entry.timestamp,
+                            entry.text,
+                            entry.model,
+                            entry.provider,
+                            entry.language,
+                            entry.status,
+                            entry.polished_text,
+                            entry.duration_ms
+                        ],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )?;
+                    if let Some(id) = matched_id {
+                        transaction.execute(
+                            "UPDATE history_sync SET record_id=?1, revision=?2, remote_device=?3, may_match_legacy=0
+                             WHERE entry_id=?4",
+                            rusqlite::params![record.record_id, record.modified_at, record.device_id, id],
+                        )?;
+                    }
+                    if duplicate {
+                        continue;
+                    }
+                }
             }
+            if current.as_ref().is_some_and(|(_, revision, remote)| {
+                let writer = if remote.is_empty() { device_id } else { remote };
+                (*revision, writer) >= (record.modified_at, record.device_id.as_str())
+            }) {
+                continue;
+            }
+
+            let entry_id = current.and_then(|(id, _, _)| id);
+            let entry_id = match (&record.entry, entry_id) {
+                (Some(entry), Some(id)) => {
+                    transaction.execute(
+                        "UPDATE transcriptions SET text=?1, model=?2, timestamp=?3, duration_ms=?4,
+                         api_base_url=CASE WHEN provider=?5 AND model=?2 THEN api_base_url ELSE '' END,
+                         provider=?5, language=?6, status=?7, error_message=?8, estimated_cost=?9,
+                         polished_text=?10, polish_tokens=NULL, asr_duration_sec=NULL WHERE id=?11",
+                        rusqlite::params![
+                            entry.text,
+                            entry.model,
+                            entry.timestamp,
+                            entry.duration_ms,
+                            entry.provider,
+                            entry.language,
+                            entry.status,
+                            entry.error_message,
+                            entry.estimated_cost,
+                            entry.polished_text,
+                            id
+                        ],
+                    )?;
+                    Some(id)
+                }
+                (Some(entry), None) => {
+                    let id = Self::insert_entry(&transaction, &entry.to_history_entry())?.id;
+                    // Replace the temporary local identity assigned by the INSERT trigger.
+                    transaction.execute("DELETE FROM history_sync WHERE entry_id = ?1", [id])?;
+                    Some(id)
+                }
+                (None, Some(id)) => {
+                    let audio_path =
+                        transaction.query_row("SELECT audio_path FROM transcriptions WHERE id = ?1", [id], |row| {
+                            row.get::<_, Option<String>>(0)
+                        })?;
+                    audio_to_remove.extend(audio_path);
+                    transaction.execute("DELETE FROM transcriptions WHERE id = ?1", [id])?;
+                    None
+                }
+                (None, None) => None,
+            };
+            transaction.execute(
+                "INSERT INTO history_sync (record_id, entry_id, revision, remote_device) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(record_id) DO UPDATE SET entry_id=excluded.entry_id, revision=excluded.revision,
+                     remote_device=excluded.remote_device",
+                rusqlite::params![record.record_id, entry_id, record.modified_at, record.device_id],
+            )?;
+            applied += 1;
         }
+        // Existing rows may adopt a legacy identity only before their first export.
+        transaction.execute(
+            "UPDATE history_sync SET may_match_legacy = 0 WHERE may_match_legacy = 1",
+            [],
+        )?;
+        transaction.commit()?;
+        self.remove_unreferenced_audio(&conn, audio_to_remove);
+        Ok(applied)
+    }
+
+    pub(crate) fn set_sync_timestamp(&self, dir: &Path, timestamp: i64) -> Result<()> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute(
+            "INSERT INTO sync_status VALUES (?1, ?2) ON CONFLICT(directory) DO UPDATE SET synced_at=excluded.synced_at",
+            rusqlite::params![dir.to_string_lossy(), timestamp],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn sync_timestamp(&self, dir: &Path) -> Result<Option<i64>> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(conn
+            .query_row(
+                "SELECT synced_at FROM sync_status WHERE directory = ?1",
+                [dir.to_string_lossy()],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 
     pub fn search_history(&self, query: &str) -> Result<Vec<HistoryEntry>> {
@@ -1005,7 +1221,7 @@ impl HistoryManager {
             [],
         )?;
         conn.execute(
-            "CREATE TRIGGER IF NOT EXISTS transcriptions_au AFTER UPDATE ON transcriptions BEGIN
+            "CREATE TRIGGER IF NOT EXISTS transcriptions_au AFTER UPDATE OF text, model, provider, language ON transcriptions BEGIN
                 INSERT INTO transcriptions_fts(transcriptions_fts, rowid, text, model, provider, language)
                 VALUES('delete', old.id, old.text, old.model, old.provider, old.language);
                 INSERT INTO transcriptions_fts(rowid, text, model, provider, language)
@@ -1246,13 +1462,13 @@ impl HistoryManager {
             wtr.write_record(&[
                 entry.id.to_string(),
                 entry.timestamp.to_string(),
-                entry.text.clone(),
-                entry.model.clone(),
-                entry.provider.clone(),
-                entry.language.clone(),
-                entry.status.clone(),
+                sanitize_csv_field(&entry.text),
+                sanitize_csv_field(&entry.model),
+                sanitize_csv_field(&entry.provider),
+                sanitize_csv_field(&entry.language),
+                sanitize_csv_field(&entry.status),
                 entry.duration_ms.map(|d| d.to_string()).unwrap_or_default(),
-                entry.polished_text.clone().unwrap_or_default(),
+                sanitize_csv_field(entry.polished_text.as_deref().unwrap_or_default()),
                 entry.estimated_cost.map(|c| c.to_string()).unwrap_or_default(),
             ])
             .map_err(|e| anyhow::anyhow!(e))?;
@@ -1289,6 +1505,14 @@ impl HistoryManager {
         }
 
         Ok(md)
+    }
+}
+
+pub(crate) fn sanitize_csv_field(field: &str) -> String {
+    if field.starts_with(['\t', '\r', '\n']) || field.trim_start().starts_with(['=', '+', '-', '@']) {
+        format!("'{field}")
+    } else {
+        field.to_string()
     }
 }
 
@@ -1431,8 +1655,10 @@ mod tests {
         let (hm, tmp) = create_test_history();
         let external = tmp.path().join("original.wav");
         let managed = hm.audio_dir().join("recorded.wav");
+        let newest = hm.audio_dir().join("latest.wav");
         std::fs::write(&external, b"external audio").unwrap();
         std::fs::write(&managed, b"managed audio").unwrap();
+        std::fs::write(&newest, b"latest audio").unwrap();
         let add_audio = |path: &Path| {
             let conn = hm.conn.lock().unwrap();
             conn.execute(
@@ -1444,14 +1670,97 @@ mod tests {
         };
         let external_id = add_audio(&hm.audio_dir().join("../original.wav"));
         let managed_id = add_audio(&managed);
+        let newest_id = add_audio(&newest);
 
         hm.cleanup_old_audio(0).unwrap();
+        assert!(managed.exists());
+        hm.cleanup_old_audio(1).unwrap();
         assert!(!managed.exists());
+        assert!(newest.exists());
         assert!(hm.get_entry_by_id(managed_id).unwrap().unwrap().audio_path.is_none());
         assert!(hm.get_entry_by_id(external_id).unwrap().unwrap().audio_path.is_some());
         hm.delete_entry(external_id).unwrap();
         assert!(hm.get_entry_by_id(external_id).unwrap().is_none());
+        hm.delete_entry(newest_id).unwrap();
+        assert!(!newest.exists());
         assert_eq!(std::fs::read(external).unwrap(), b"external audio");
+    }
+
+    #[test]
+    fn first_launch_uses_whisp_and_existing_legacy_audio_still_resolves() {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(crate::resolve_data_dir(home.path()), home.path().join(".whisp"));
+        let old_dir = home.path().join(".nanowhisper");
+        let old = HistoryManager::open(old_dir).unwrap();
+        let wav = old.audio_dir().join("preserved.wav");
+        std::fs::write(&wav, b"saved audio").unwrap();
+        let id = {
+            let conn = old.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO transcriptions (text, model, timestamp, audio_path) VALUES ('sample', 'whisper', 1, ?1)",
+                [wav.to_str().unwrap()],
+            )
+            .unwrap();
+            conn.last_insert_rowid()
+        };
+        drop(old);
+
+        let current = HistoryManager::open(crate::resolve_data_dir(home.path())).unwrap();
+        let entry = current.get_entry_by_id(id).unwrap().unwrap();
+        let audio_path = PathBuf::from(entry.audio_path.unwrap());
+        assert_eq!(audio_path, current.audio_dir().join("preserved.wav"));
+        assert_eq!(std::fs::read(audio_path).unwrap(), b"saved audio");
+    }
+
+    #[test]
+    fn legacy_sync_reuses_a_matching_pre_upgrade_row() {
+        let temporary = tempfile::tempdir().unwrap();
+        let mut legacy = Connection::open(temporary.path().join("history.db")).unwrap();
+        Migrations::new(MIGRATIONS[..MIGRATIONS.len() - 1].to_vec())
+            .to_latest(&mut legacy)
+            .unwrap();
+        legacy
+            .execute(
+                "INSERT INTO transcriptions (text, model, timestamp, provider)
+             VALUES ('same entry', 'fixture', 1000, 'fixture')",
+                [],
+            )
+            .unwrap();
+        drop(legacy);
+
+        let history = HistoryManager::open(temporary.path().to_path_buf()).unwrap();
+        let shared = temporary.path().join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::write(
+            shared.join("1000_53.json"),
+            br#"{
+            "id":53, "text":"same entry", "model":"fixture", "timestamp":1000,
+            "provider":"fixture", "language":"auto", "status":"success", "source_device":"old device"
+        }"#,
+        )
+        .unwrap();
+
+        assert_eq!(crate::sync::full_sync(&history, &shared).unwrap().exported, 0);
+        assert_eq!(history.get_entries().unwrap().len(), 1);
+        assert_eq!(history.get_entry_by_id(1).unwrap().unwrap().text, "same entry");
+    }
+
+    #[test]
+    fn batch_csv_escapes_formula_like_transcripts() {
+        let (history, _temp) = create_test_history();
+        {
+            let conn = history.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO transcriptions (text, model, timestamp, polished_text) VALUES (?1, 'fixture', 1, ?2)",
+                ["=1+1", "  =1+2"],
+            )
+            .unwrap();
+        }
+        let export = history.export_csv_entries(&[1]).unwrap();
+        let mut csv = csv::Reader::from_reader(export.as_bytes());
+        let row = csv.records().next().unwrap().unwrap();
+        assert_eq!(&row[2], "'=1+1");
+        assert_eq!(&row[8], "'  =1+2");
     }
 
     #[test]

@@ -23,18 +23,20 @@
 
 ## 软件简介 / Overview
 
-**Whisp** 是一款跨平台桌面语音转文字工具。按一下快捷键开始说话，说完再按一次，文字就会自动粘贴到你当前光标所在的位置。无需手动复制，无需切换窗口，全程零操作成本。
+**Whisp** 是一款跨平台桌面语音转文字工具。按一下快捷键开始说话，说完再按一次。Whisp 确认原来的输入目标后自动粘贴。如果无法确认目标，结果会保留在剪贴板。
 
-**Whisp** is a cross-platform desktop voice-to-text app. Press a hotkey to start speaking, press it again when done — the transcribed text is automatically pasted at your cursor. No copy-paste, no window switching, zero friction.
+**Whisp** is a cross-platform desktop dictation app. Press the hotkey to start and stop recording. Whisp pastes into the original input target when it can verify the focus. Otherwise the result stays on your clipboard.
+
+**当前公开版 / Current release v2.24.12.** 从 2.24.11 或更早版本升级时，需要从 GitHub 手动安装一次 v2.24.12，随后可继续使用签名校验通过的应用内更新。 / Upgrading from 2.24.11 or earlier requires one manual install of v2.24.12 to restore verified in-app updates. [v2.24.12 安装包 / Installers](https://github.com/sexyfeifan/whisp/releases/tag/v2.24.12) · [更新记录 / Changelog](CHANGELOG.md#v22412-2026-12-02)
 
 ### 核心工作流 / Core Workflow
 
 ```
-按快捷键 → 说话 → 再按快捷键 → 文字自动粘贴到当前应用
-Hotkey → Speak → Hotkey again → Text pasted into active app
+按快捷键 → 说话 → 再按快捷键 → 自动粘贴或复制到剪贴板
+Hotkey → Speak → Hotkey again → Paste or copy to clipboard
 ```
 
-整个过程通常在 2-5 秒内完成。/ The entire process takes 2-5 seconds.
+识别速度取决于录音长度、模型与网络。 / Processing time depends on audio length, model, and network.
 
 ---
 
@@ -44,10 +46,10 @@ Hotkey → Speak → Hotkey again → Text pasted into active app
 
 - **一键录音转写 / One-Key Transcription**：全局热键启停录音，无需打开任何界面。Global hotkey starts/stops recording without opening any UI.
 - **实时流式转写 / Real-Time Streaming**：录音过程中在桌面弹出胶囊形浮窗，实时显示转写文字，支持打字机效果。Capsule overlay shows live transcription with typewriter effect during recording.
-- **离线 Whisper 转写 / Offline Whisper**：内置 whisper-rs，无需联网即可转写，支持 tiny/base/small/medium 模型自动推荐。Built-in whisper-rs for offline transcription; auto-recommends model based on available RAM.
-- **自动回退 / Auto-Fallback**：云端 API 失败时自动切换到本地 Whisper，零中断。Cloud API fails → automatically falls back to local Whisper, zero interruption.
+- **离线 Whisper 转写 / Offline Whisper**：下载本地模型后，可为录音、实时字幕、音频重试和 PCM WAV 导入启用设备端识别。With a downloaded model, run recording, live captions, retries, and PCM WAV imports locally.
+- **自动回退 / Auto-Fallback**：云端识别失败时可以使用已安装的本地 Whisper 模型。Cloud recognition can fall back to an installed local model.
 - **智能静音检测 / Intelligent Silence Detection**：VAD 引擎带噪声底噪校准、自适应阈值和滞后机制，说完话自动停止录音。VAD engine with noise-floor calibration, adaptive threshold, and hysteresis — stops recording automatically when you stop speaking.
-- **自动粘贴 / Auto-Paste**：转写完成后自动复制到剪贴板并粘贴到当前应用（Linux 支持 xdotool/ydotool/wtype 多级 fallback）。Auto-copies to clipboard and pastes into active app (Linux: xdotool/ydotool/wtype fallback chain).
+- **自动粘贴 / Auto-Paste**：确认焦点仍在原输入目标后粘贴。Linux X11 支持自动粘贴。Wayland 使用历史页的录音按钮与浮窗控件，结果复制到剪贴板。Auto-paste requires matching focus and is supported on Linux X11. On Wayland, use Record in History and the overlay controls to capture a transcript to the clipboard.
 - **静音裁剪 / Silence Trimming**：自动去除录音首尾的静音段，减少上传体积。Trims leading/trailing silence to reduce upload size.
 - **录音音频保留 / Audio Retention**：可选保存每段录音的 WAV 文件，支持事后重试转写。Optionally saves WAV files for later re-transcription.
 
@@ -102,8 +104,8 @@ Hotkey → Speak → Hotkey again → Text pasted into active app
 
 ### 🔄 多设备同步 / Multi-Device Sync
 
-- **iCloud/Dropbox/本地 / iCloud/Dropbox/Local**：通过共享目录实现多设备历史记录同步。Sync history across devices via shared directory.
-- **冲突解决 / Conflict Resolution**：Last-Write-Wins 策略，增量同步，同步状态追踪。Last-Write-Wins resolution, incremental sync, status tracking.
+- **共享目录 / Shared Folder**：在每台设备的「设置 → 应用 → 历史记录同步」填写同一个共享目录，再点「立即同步」。在本地、iCloud Drive 或 Dropbox 目录里同步文字、重试结果和删除记录。Choose the same shared directory on each device under Settings → App → History sync, then select Sync now to sync transcripts, retries, and deletions.
+- **冲突解决 / Conflict Resolution**：每条记录拥有跨设备标识，按实际修改时间处理冲突。旧格式记录可一次性导入。Stable record IDs and revision timestamps resolve conflicts. Legacy files are imported once.
 
 ### 🌐 四语言界面 / 4-Language UI
 
@@ -121,13 +123,12 @@ Hotkey → Speak → Hotkey again → Text pasted into active app
 
 ### ⚙️ 设置导入导出 / Import/Export
 
-- **一键导出 / One-Click Export**：将所有设置（API 地址、密钥、模型名、快捷键等）导出为 JSON。Export all settings to JSON.
-- **一键导入 / One-Click Import**：在另一台设备上粘贴 JSON 即可恢复全部配置。Import settings on another device by pasting JSON.
+- **一键导出 / One-Click Export**：将服务地址、模型、快捷键等首选项导出为 JSON。API 密钥需在新设备上单独填写。Export preferences such as endpoints, models, and shortcuts as JSON. Enter API keys separately on the new device.
+- **一键导入 / One-Click Import**：粘贴 JSON 可恢复已导出的首选项。Paste JSON to restore exported preferences.
 
 ### 🔄 更新机制 / Auto-Update
 
-- **自动检测更新 / Auto-Check**：启动时自动检查 GitHub Releases 是否有新版本。Checks GitHub Releases on startup.
-- **应用内下载 / In-App Download**：点击下载按钮自动下载安装包。One-click download of installer.
+- **应用内更新 / In-App Updates**：通过更新清单验证下载签名。签名更新不可用时，可打开 GitHub 官方发布页。In-app updates verify downloaded signatures. When the signed updater is unavailable, open the official GitHub releases page.
 - **多平台安装包 / Multi-Platform**：macOS DMG、Windows EXE/MSI、Linux DEB/RPM/AppImage。
 
 ---
@@ -141,8 +142,8 @@ Download the latest version from [Releases](https://github.com/sexyfeifan/Whisp/
 
 | 文件 / File | 架构 / Arch | 说明 / Notes |
 |---|---|---|
-| `Whisp_x.x.x_aarch64.dmg` | Apple Silicon (M1–M4) | **推荐 / Recommended** |
-| `Whisp_x.x.x_x64.dmg` | Intel Mac | 2020 年前的 Mac / Pre-2020 Mac |
+| `Whisp_x.x.x_aarch64.dmg` | Apple Silicon | macOS 13+ |
+| `Whisp_x.x.x_x64.dmg` | Intel Mac | macOS 13+ |
 
 ### Windows
 
@@ -167,7 +168,7 @@ Download the latest version from [Releases](https://github.com/sexyfeifan/Whisp/
 
 1. 安装并启动 Whisp / Install and launch Whisp
 2. 按照引导页面完成配置 / Follow the onboarding wizard:
-   - **第 1 步**：选择 API 服务商，输入 API Key / Select provider, enter API key
+   - **第 1 步**：选择在线服务并填写密钥，或为本地 Whisper 下载模型 / Choose an online provider and enter a key, or download a local Whisper model
    - **第 2 步**：授权麦克风权限 / Grant microphone permission
    - **第 3 步**：授权辅助功能权限（macOS）/ Grant accessibility permission (macOS)
    - **第 4 步**：设置快捷键（默认：右 ⌘）/ Set hotkey (default: Right ⌘)
@@ -177,7 +178,7 @@ Download the latest version from [Releases](https://github.com/sexyfeifan/Whisp/
 1. 按下快捷键开始录音 / Press hotkey to start recording
 2. 对着麦克风说话 / Speak into microphone
 3. 再次按下快捷键停止录音（或等待静音自动停止）/ Press hotkey again (or wait for auto-stop)
-4. 文字自动粘贴到当前光标位置 / Text auto-pastes at cursor
+4. 原输入目标仍有焦点时自动粘贴，否则可手动粘贴 / Paste into the verified target, or paste manually from the clipboard
 
 ---
 
@@ -185,7 +186,7 @@ Download the latest version from [Releases](https://github.com/sexyfeifan/Whisp/
 
 | 快捷键 / Shortcut | 功能 / Action |
 |---|---|
-| 右 ⌘（macOS）/ 右 Ctrl（Win/Linux） | 开始/停止录音 / Start/stop recording |
+| 右 ⌘（macOS）/ 右 Ctrl（Windows）/ Ctrl+Alt+Space（Linux X11） | 开始/停止录音 / Start/stop recording |
 | Esc | 取消当前录音 / Cancel recording |
 
 快捷键可在设置中自定义为任意组合键。  
@@ -199,16 +200,16 @@ Hotkeys can be customized to any key combination in Settings.
 
 - **端点预设 / Endpoint Presets**：内置 OpenAI、Groq、DeepSeek、MiMo 等常用服务商。Built-in presets for OpenAI, Groq, DeepSeek, MiMo.
 - **API Base URL**：服务商的 API 地址，支持自定义。Provider API URL, customizable.
-- **API Key**：存储在系统钥匙串中，不会导出到 JSON。Stored in system keychain, excluded from exports.
+- **API Key**：密钥绑定到服务地址，优先保存在系统凭据库。凭据库无法写入时，保存在本机用户设置文件里。设置导出省略密钥。Keys are scoped to their service origin and saved in the system credential store, with local settings as a fallback when the store is unavailable. Exports omit keys.
 - **模型名称 / Model**：选择或输入模型名。Select or type a model name.
 
 ### 录音设置 / Recording Settings
 
 - **实时流式转写 / Streaming Transcription**：录音过程中实时显示转写结果。Show live transcription during recording.
-- **静音超时 / Silence Timeout**：说完话后多久自动停止录音（默认 60 秒）。Auto-stop delay after silence (default 60s).
-- **自适应静音阈值 / Adaptive Silence**：VAD 自动校准噪声底限，无需手动调节。VAD auto-calibrates noise floor.
-- **离线转写 / Offline Transcription**：默认启用，支持本地 Whisper 模型。Enabled by default with local Whisper models.
-- **自动回退 / Auto-Fallback**：云端失败自动切换本地。Auto-switch to local on cloud failure.
+- **静音超时 / Silence Timeout**：说完话后多久自动停止录音，默认 60 秒。设为 0 可关闭。Auto-stop delay after speech defaults to 60 seconds. Set it to 0 to turn off auto-stop.
+- **自适应静音阈值 / Adaptive Silence**：可让 VAD 自动校准环境噪声，或关闭自适应后手动设置阈值。Let VAD adapt to background noise, or turn off adaptation to use a fixed threshold.
+- **离线转写 / Offline Transcription**：下载后可在设置中选用本地 Whisper 模型。Select a downloaded local Whisper model in Settings.
+- **自动回退 / Auto-Fallback**：已安装本地模型时，云端失败可回退至本地识别。Cloud recognition can fall back to an installed local model.
 - **领域词汇 / Domain Vocabulary**：医疗、法律、科技、金融专业词库预设。Medical, legal, tech, finance presets.
 
 ### AI 润色 / AI Polish
@@ -219,7 +220,7 @@ Hotkeys can be customized to any key combination in Settings.
 
 ### 数据备份 / Data Backup
 
-- **导出设置 / Export**：将全部配置导出到剪贴板（JSON 格式）。Export all settings to clipboard (JSON).
+- **导出设置 / Export**：将可迁移的设置导出到剪贴板（JSON）。Copy portable preferences as JSON.
 - **导入设置 / Import**：从剪贴板导入配置。Import settings from clipboard.
 
 ---
@@ -268,8 +269,10 @@ View real-time runtime logs in the Diagnostics page:
 ```bash
 git clone https://github.com/sexyfeifan/Whisp.git
 cd Whisp
-npm install
+npm ci
 npm run tauri dev    # 开发模式 / Development
+npm test
+cargo test --manifest-path src-tauri/Cargo.toml
 npm run tauri build  # 生产构建 / Production build
 ```
 

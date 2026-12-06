@@ -14,9 +14,7 @@ export function AboutPage(app: AppState) {
   } = app;
 
   const handleVersionClick = () => {
-    if (updateStatus === "idle" || updateStatus === "latest" || updateStatus === "error") {
-      checkForUpdates();
-    }
+    void checkForUpdates();
   };
 
   const handleDownload = async () => {
@@ -98,7 +96,7 @@ export function AboutPage(app: AppState) {
                   background: "hsl(var(--muted))",
                   color: "hsl(var(--steel))",
                 }}
-                disabled={updateStatus === "checking"}
+                disabled={updateStatus === "checking" || downloading}
               >
                 {updateStatus === "checking" ? (
                   <>
@@ -128,7 +126,7 @@ export function AboutPage(app: AppState) {
                       {m.updateAvailable}: v{updateInfo.latestVersion}
                     </span>
                   </div>
-                  <button
+                  {updateInfo.installInApp && <button
                     onClick={handleDownload}
                     disabled={downloading}
                     className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200 hover:scale-105 disabled:opacity-50"
@@ -148,6 +146,13 @@ export function AboutPage(app: AppState) {
                         <span>{m.clickToDownload}</span>
                       </>
                     )}
+                  </button>}
+                  <button
+                    type="button"
+                    className="flex items-center gap-2 text-sm underline"
+                    onClick={() => void openLink(updateInfo.releaseUrl)}
+                  >
+                    <ExternalLink size={14} /> {m.viewOnGitHub}
                   </button>
                 </motion.div>
               )}

@@ -9,13 +9,9 @@ import { messages } from "../i18n";
 import { useToast } from "../components/ui/toast-context";
 import type { View, StatusFilter, UiLanguage } from "../lib/constants";
 import { isMac } from "../lib/constants";
-import { selectUpdateAsset, type ReleaseAsset } from "../lib/update";
+import { releaseInfo, type UpdateInfo } from "../lib/update";
+import { mergeSettings } from "../lib/settings";
 import { History, Settings, BarChart3 } from "lucide-react";
-
-export interface UpdateInfo {
-  latestVersion: string; releaseUrl: string; releaseNotes: string;
-  publishedAt: string; assets: ReleaseAsset[];
-}
 
 export interface AppState {
   view: View;
@@ -29,6 +25,7 @@ export interface AppState {
   retrying: number | null;
   microphoneOk: boolean;
   accessibilityOk: boolean;
+  globalShortcutsSupported: boolean;
   errorMsg: string | null;
   apiKeyStatus: "untested" | "testing" | "ok" | "error" | "warn";
   apiKeyError: string | null;
@@ -97,7 +94,7 @@ export interface AppState {
   handleEnableMicrophone: () => Promise<void>;
   handleEnableAccessibility: () => Promise<void>;
   checkForUpdates: () => Promise<void>;
-  downloadAndInstall: (url?: string, filename?: string) => Promise<void>;
+  downloadAndInstall: () => Promise<void>;
 }
 
 const HISTORY_PAGE_SIZE = 50;
@@ -111,6 +108,7 @@ export function useApp(): AppState {
   const [retrying, setRetrying] = useState<number | null>(null);
   const [microphoneOk, setMicrophoneOk] = useState(false);
   const [accessibilityOk, setAccessibilityOk] = useState(false);
+  const [globalShortcutsSupported, setGlobalShortcutsSupported] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [apiKeyStatus, setApiKeyStatus] = useState<"untested" | "testing" | "ok" | "error" | "warn">("untested");
   const [apiKeyError, setApiKeyError] = useState<string | null>(null);
@@ -141,6 +139,7 @@ export function useApp(): AppState {
   const [uploadingFile, setUploadingFile] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const pendingUpdateRef = useRef<Update | null>(null);
+  const updateAction = useRef<"checking" | "installing" | null>(null);
   const [polishErrorMsg, setPolishErrorMsg] = useState<string | null>(null);
   const [playingAudioId, setPlayingAudioId] = useState<number | null>(null);
   const [audioUrls, setAudioUrls] = useState<Record<number, string>>({});
@@ -168,6 +167,8 @@ export function useApp(): AppState {
   }, [darkMode]);
 
   const checkForUpdates = useCallback(async () => {
+    if (updateAction.current) return;
+    updateAction.current = "checking";
     setUpdateStatus("checking");
     setDownloadMsg(null);
     try {
@@ -179,38 +180,35 @@ export function useApp(): AppState {
       if (update) {
         pendingUpdateRef.current = update;
         setUpdateStatus("available");
-        setUpdateInfo({
-          latestVersion: update.version,
-          releaseUrl: `https://github.com/sexyfeifan/Whisp/releases/tag/v${update.version}`,
-          releaseNotes: update.body || "",
-          publishedAt: update.date || "",
-          assets: [],
-        });
+        setUpdateInfo(releaseInfo(update.version, update.body ?? "", update.date ?? "", true));
       } else {
         setUpdateInfo(null);
         setUpdateStatus("latest");
-        setTimeout(() => setUpdateStatus("idle"), 3000);
       }
     } catch (error) {
       console.warn(`Updater check failed: ${error}, falling back to GitHub API`);
       try {
         const result = await invoke<{
-          has_update: boolean; latest_version: string; release_url: string;
-          release_notes: string; published_at: string;
-          assets: { name: string; url: string; size: number }[]; error: string;
+          has_update: boolean; latest_version: string;
+          release_notes: string; published_at: string; error: string;
         }>("check_for_updates");
-        if (result.error) { setUpdateStatus("error"); setTimeout(() => setUpdateStatus("idle"), 3000); return; }
+        if (result.error) { setUpdateStatus("error"); return; }
         if (result.has_update) {
           pendingUpdateRef.current = null;
           setUpdateStatus("available");
-          setUpdateInfo({
-            latestVersion: result.latest_version, releaseUrl: result.release_url,
-            releaseNotes: result.release_notes, publishedAt: result.published_at, assets: result.assets,
-          });
-        } else { setUpdateInfo(null); setUpdateStatus("latest"); setTimeout(() => setUpdateStatus("idle"), 3000); }
-      } catch { setUpdateStatus("error"); setTimeout(() => setUpdateStatus("idle"), 3000); }
+          setUpdateInfo(releaseInfo(result.latest_version, result.release_notes, result.published_at, false));
+        } else { setUpdateInfo(null); setUpdateStatus("latest"); }
+      } catch { setUpdateStatus("error"); }
+    } finally {
+      updateAction.current = null;
     }
   }, []);
+
+  useEffect(() => {
+    if (updateStatus !== "latest" && updateStatus !== "error") return;
+    const timeout = window.setTimeout(() => setUpdateStatus("idle"), 3000);
+    return () => window.clearTimeout(timeout);
+  }, [updateStatus]);
 
   const uiLanguage: UiLanguage = (settings?.ui_language as UiLanguage) ?? "zh-CN";
   useEffect(() => {
@@ -219,60 +217,39 @@ export function useApp(): AppState {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const m: Record<string, string> = useMemo(() => (messages[uiLanguage] ?? messages["zh-CN"]) || {}, [uiLanguage]);
 
-  const downloadAndInstall = useCallback(async (url?: string, filename?: string) => {
+  const downloadAndInstall = useCallback(async () => {
+    const update = pendingUpdateRef.current;
+    if (!update || updateAction.current) return;
+    updateAction.current = "installing";
     setDownloading(true);
-    setDownloadMsg(null);
+    setDownloadMsg(m.downloadingFile);
     try {
-      const pendingUpdate = pendingUpdateRef.current;
-      if (!url && !filename && pendingUpdate) {
-        let downloadedBytes = 0;
-        let totalBytes = 0;
-        setDownloadMsg(m.downloadingFile);
-        await pendingUpdate.downloadAndInstall((event: DownloadEvent) => {
-          if (event.event === "Started") {
-            totalBytes = event.data.contentLength ?? 0;
-          } else if (event.event === "Progress") {
-            downloadedBytes += event.data.chunkLength;
-            if (totalBytes > 0) {
-              const percent = Math.min(100, Math.round((downloadedBytes / totalBytes) * 100));
-              setDownloadMsg(`${m.downloadingFile} ${percent}%`);
-            }
-          } else {
-            setDownloadMsg(m.installingUpdate);
+      let downloadedBytes = 0;
+      let totalBytes = 0;
+      await update.downloadAndInstall((event: DownloadEvent) => {
+        if (event.event === "Started") {
+          totalBytes = event.data.contentLength ?? 0;
+        } else if (event.event === "Progress") {
+          downloadedBytes += event.data.chunkLength;
+          if (totalBytes > 0) {
+            const percent = Math.min(100, Math.round((downloadedBytes / totalBytes) * 100));
+            setDownloadMsg(m.downloadingFile + " " + percent + "%");
           }
-        });
-        pendingUpdateRef.current = null;
-        setDownloadMsg(m.updateInstalledRestart);
-        return;
-      }
-
-      if (!url || !filename) {
-        const platform = navigator.platform || navigator.userAgent;
-        const architecture = await invoke<string>("get_target_arch").catch(() => navigator.userAgent);
-        const assets = updateInfo?.assets || [];
-        const asset = selectUpdateAsset(assets, platform, architecture);
-
-        if (asset) {
-          url = asset.url;
-          filename = asset.name;
+        } else {
+          setDownloadMsg(m.installingUpdate);
         }
-      }
-
-      if (!url || !filename) {
-        setDownloadMsg(m.noDownloadableAsset);
-        setDownloading(false);
-        return;
-      }
-
-      setDownloadMsg(`${m.downloadingFile} ${filename}...`);
-      const msg = await invoke<string>("download_and_install_update", { url, filename });
-      setDownloadMsg(msg);
+      });
+      pendingUpdateRef.current = null;
+      void update.close().catch(() => undefined);
+      setUpdateInfo((info) => info && { ...info, installInApp: false });
+      setDownloadMsg(m.updateInstalledRestart);
     } catch (error) {
-      setDownloadMsg(`${m.downloadFailed}: ${error}`);
+      setDownloadMsg(m.downloadFailed + ": " + error);
     } finally {
+      updateAction.current = null;
       setDownloading(false);
     }
-  }, [updateInfo, m]);
+  }, [m]);
 
   useEffect(() => () => {
     void pendingUpdateRef.current?.close();
@@ -370,6 +347,7 @@ export function useApp(): AppState {
     try {
       void loadSettings();
       void checkPermissions();
+      void invoke<boolean>("global_shortcuts_supported").then(setGlobalShortcutsSupported).catch(console.error);
     } catch (error) {
       console.error("Initialization error:", error);
     }
@@ -406,9 +384,9 @@ export function useApp(): AppState {
   }, [microphoneOk, accessibilityOk, checkPermissions]);
 
   useEffect(() => {
-    if (!accessibilityOk) return;
+    if (!accessibilityOk || !globalShortcutsSupported) return;
     invoke("initialize_enigo").catch((error) => { console.error("Failed to initialize auto-paste:", error); });
-  }, [accessibilityOk]);
+  }, [accessibilityOk, globalShortcutsSupported]);
 
   useEffect(() => {
     invoke<string>("get_default_polish_prompt").then(setDefaultPolishPrompt).catch(() => {});
@@ -438,7 +416,7 @@ export function useApp(): AppState {
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     setSettings((current) => {
       if (!current) return current;
-      const next = { ...current, ...patch };
+      const next = mergeSettings(current, patch);
       if ("api_key" in patch || "api_base_url" in patch || "model" in patch) {
         setApiKeyStatus("untested"); setApiKeyError(null);
       }
@@ -458,8 +436,8 @@ export function useApp(): AppState {
     window.clearTimeout(autoSaveTimerRef.current);
     setSavingSettings(true); setSettingsFeedback(null);
     try {
-      await invoke("save_settings", { settings: patch ? { ...settings, ...patch } : settings });
-      if (patch) setSettings((current) => current ? { ...current, ...patch } : current);
+      await invoke("save_settings", { settings: patch ? mergeSettings(settings, patch) : settings });
+      if (patch) setSettings((current) => current ? mergeSettings(current, patch) : current);
       setSettingsFeedback({ tone: "success", message: successMessage });
       toast({ message: successMessage, variant: "success" });
       window.setTimeout(() => setSettingsFeedback(null), 2200);
@@ -715,7 +693,7 @@ export function useApp(): AppState {
 
   return {
     view, setView, history, settings, expandedId, setExpandedId, copied, setCopied,
-    retrying, microphoneOk, accessibilityOk, errorMsg, apiKeyStatus, apiKeyError,
+    retrying, microphoneOk, accessibilityOk, globalShortcutsSupported, errorMsg, apiKeyStatus, apiKeyError,
     showModelGuide, setShowModelGuide, searchQuery, setSearchQuery, statusFilter,
     setStatusFilter, tagFilter, setTagFilter, savingSettings, settingsFeedback, setSettingsFeedback,
     appVersion, selectedIds, setSelectedIds, hasMore, historyLoadState,

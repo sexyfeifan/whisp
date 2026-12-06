@@ -1,6 +1,6 @@
 [package]
 name = "whisp"
-version = "2.24.12"
+version = "2.24.13"
 edition = "2021"
 license = "Apache-2.0"
 
@@ -29,7 +29,6 @@ chrono = "0.4"
 dirs = "6.0"
 dotenvy = "0.15"
 enigo = "0.6"
-keyring = "3.6.2"
 log = "0.4"
 tokio = { version = "1.50.0", features = ["time", "process", "io-util", "rt"] }
 base64 = "0.22"
@@ -39,19 +38,27 @@ tauri-plugin-single-instance = "2.4.4"
 tauri-plugin-updater = "2"
 whisper-rs = { version = "0.12", optional = true, features = ["raw-api"] }
 rubato = "0.16"
+tempfile = "3"
+uuid = { version = "1", features = ["v4", "v5"] }
 
 [features]
 default = ["offline-whisper"]
 offline-whisper = ["whisper-rs"]
 
 [target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6.2", features = ["windows-native"] }
 windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_LibraryLoader"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.2", features = ["apple-native"] }
 block2 = { version = "0.6.2", default-features = false, features = ["alloc"] }
 core-foundation = "0.10"
 objc2 = { version = "0.6.4", default-features = false, features = ["std"] }
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["AVCaptureDevice", "AVMediaFormat", "block2"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.2", features = ["sync-secret-service", "crypto-rust", "vendored"] }
+x11rb = "0.13"
 
 [profile.release]
 lto = true
@@ -67,6 +74,3 @@ unimplemented = "warn"
 too_many_arguments = "allow"
 needless_return = "allow"
 module_inception = "allow"
-
-[dev-dependencies]
-tempfile = "3"
