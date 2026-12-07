@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.0.2 (2026-12-07)
+
+- Removed the obsolete Whisp version from the setup screen. About, Settings, and Diagnostics continue to show the installed version.
+- Retired the legacy updater recovery workflow and required release builds to use the configured update feed.
+
+
 ## v0.0.1 (2026-12-07)
 
 - Restarted Whisp's version numbering at 0.0.1 across the application and all installers.

@@ -182,7 +182,7 @@ export function OnboardingPage(app: AppState) {
             >
               <BrandMark size={48} />
             </motion.div>
-            <h1 className="text-xl font-semibold">{m.onboardingTitle}</h1>
+            <h1 className="text-xl font-semibold">Whisp</h1>
             <p className="text-xs" style={{ color: "hsl(var(--steel))" }}>{m.appSubtitle}</p>
           </motion.div>
 

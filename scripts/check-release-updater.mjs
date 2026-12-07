@@ -96,6 +96,7 @@ test("the native updater feed verifies every artifact and rejects a wrong key", 
     };
     const manifestPath = join(releaseDir, options.manifestName);
     const manualFiles = readdirSync(releaseDir);
+    assert.throws(() => publishUpdater({ ...options, manifestName: undefined }), /versioned latest-vN.json/);
     assert.throws(() => publishUpdater({ ...options, manifestName: "../latest-v4.json" }), /versioned latest-vN.json/);
     assert.throws(() => publishUpdater(options), /did not verify against the configured public key/);
     assert.throws(

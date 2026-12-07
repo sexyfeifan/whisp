@@ -135,7 +135,7 @@ export function checkUpdaterSigning({ publicKey, env = process.env }) {
 }
 
 export function publishUpdater({
-  artifactsDir, releaseDir, repository, tag, publicKey, manifestName = "latest-v2.json", notes, env = process.env,
+  artifactsDir, releaseDir, repository, tag, publicKey, manifestName, notes, env = process.env,
 }) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository || "") || !/^v\d+\.\d+\.\d+$/.test(tag || "")) {
     throw new Error("An OWNER/REPO repository and a vMAJOR.MINOR.PATCH tag are required.");
