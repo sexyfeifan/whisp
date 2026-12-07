@@ -1,6 +1,6 @@
 [package]
 name = "whisp"
-version = "2.24.13"
+version = "0.0.1"
 edition = "2021"
 license = "Apache-2.0"
 

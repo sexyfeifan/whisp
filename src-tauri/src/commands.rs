@@ -732,18 +732,41 @@ fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     pa.cmp(&pb)
 }
 
+fn github_release_for_feed<'a>(response: &'a serde_json::Value, manifest: &str) -> Option<&'a serde_json::Value> {
+    let matches_feed = |release: &serde_json::Value| {
+        !release["draft"].as_bool().unwrap_or(false)
+            && !release["prerelease"].as_bool().unwrap_or(false)
+            && release["assets"]
+                .as_array()
+                .is_some_and(|assets| assets.iter().any(|asset| asset["name"].as_str() == Some(manifest)))
+    };
+    match response.as_array() {
+        Some(releases) => releases.iter().find(|release| matches_feed(release)),
+        None => matches_feed(response).then_some(response),
+    }
+}
+
 #[tauri::command]
 pub async fn check_for_updates(app: AppHandle) -> UpdateInfo {
     log::info!("Update check requested");
     let current_version = env!("CARGO_PKG_VERSION").to_string();
     let github_repo = "sexyfeifan/Whisp";
+    let manifest = app
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|config| config["endpoints"][0].as_str())
+        .and_then(|endpoint| endpoint.rsplit('/').next())
+        .unwrap_or_default();
 
     let client = app
         .try_state::<reqwest::Client>()
         .map(|s| (*s).clone())
         .unwrap_or_else(reqwest::Client::new);
 
-    // Try /releases/latest first (non-prerelease), fall back to /releases (includes prerelease)
+    // An old release can have a higher version number after a numbering reset.
+    // Only consider stable releases that publish this app's updater manifest.
     let urls = [
         format!("https://api.github.com/repos/{}/releases/latest", github_repo),
         format!("https://api.github.com/repos/{}/releases?per_page=10", github_repo),
@@ -795,23 +818,14 @@ pub async fn check_for_updates(app: AppHandle) -> UpdateInfo {
             Err(_) => continue,
         };
 
-        // /releases/latest returns a single object, /releases returns an array
-        let release = if i == 0 {
-            json.clone()
-        } else {
-            match json
-                .as_array()
-                .and_then(|arr| arr.iter().find(|r| !r["draft"].as_bool().unwrap_or(false)).cloned())
-            {
-                Some(r) => r,
-                None => continue,
-            }
+        let Some(release) = github_release_for_feed(&json, manifest) else {
+            continue;
         };
 
         let tag = release["tag_name"].as_str().unwrap_or("");
         let latest = tag.trim_start_matches('v').to_string();
         let has_update = matches!(compare_versions(&latest, &current_version), std::cmp::Ordering::Greater);
-        let release_url = format!("https://github.com/{github_repo}/releases/latest");
+        let release_url = format!("https://github.com/{github_repo}/releases/tag/{tag}");
         let release_notes = release["body"].as_str().unwrap_or("").to_string();
         let published_at = release["published_at"].as_str().unwrap_or("").to_string();
         return UpdateInfo {
@@ -832,7 +846,7 @@ pub async fn check_for_updates(app: AppHandle) -> UpdateInfo {
         release_url: String::new(),
         release_notes: String::new(),
         published_at: String::new(),
-        error: "No releases found".to_string(),
+        error: "No releases found for this update feed".to_string(),
     }
 }
 
@@ -2347,5 +2361,27 @@ mod tests {
         assert_eq!(compare_versions("2.7.0", "2.7.1"), std::cmp::Ordering::Less);
         assert_eq!(compare_versions("v2.8.0", "v2.7.1"), std::cmp::Ordering::Greater);
         assert_eq!(compare_versions("2.8.0-beta", "2.7.1"), std::cmp::Ordering::Greater);
+    }
+
+    #[test]
+    fn update_fallback_ignores_releases_from_the_old_numbering_series() {
+        let old = serde_json::json!({
+            "tag_name": "v2.24.13",
+            "assets": [{ "name": "latest-v3.json" }]
+        });
+        let prerelease = serde_json::json!({
+            "tag_name": "v0.0.3",
+            "prerelease": true,
+            "assets": [{ "name": "latest-v4.json" }]
+        });
+        let stable = serde_json::json!({
+            "tag_name": "v0.0.2",
+            "assets": [{ "name": "latest-v4.json" }]
+        });
+        assert_eq!(github_release_for_feed(&old, "latest-v4.json"), None);
+        assert_eq!(github_release_for_feed(&stable, "latest-v4.json"), Some(&stable));
+
+        let releases = serde_json::json!([old, prerelease, stable]);
+        assert_eq!(github_release_for_feed(&releases, "latest-v4.json"), releases.get(2));
     }
 }

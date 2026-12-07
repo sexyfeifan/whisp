@@ -27,7 +27,7 @@
 
 **Whisp** is a cross-platform desktop dictation app. Press the hotkey to start and stop recording. Whisp pastes into the original input target when it can verify the focus. Otherwise the result stays on your clipboard.
 
-**当前公开版 / Current release v2.24.12.** 从 2.24.11 或更早版本升级时，需要从 GitHub 手动安装一次 v2.24.12，随后可继续使用签名校验通过的应用内更新。 / Upgrading from 2.24.11 or earlier requires one manual install of v2.24.12 to restore verified in-app updates. [v2.24.12 安装包 / Installers](https://github.com/sexyfeifan/whisp/releases/tag/v2.24.12) · [更新记录 / Changelog](CHANGELOG.md#v22412-2026-12-02)
+**从 2.x 迁移 / Moving from 2.x.** Whisp 从 0.0.1 重新编号。使用 2.x 的用户需要先退出应用，再下载对应平台的安装包覆盖安装一次。安装后可在「关于」查看版本并直接下载安装后续更新。 / Whisp restarts its version numbering at 0.0.1. If you use 2.x, quit Whisp and install the current package for your platform once. After that, use About to see your version and install future updates. [安装包 / Installers](https://github.com/sexyfeifan/whisp/releases/latest) · [更新记录 / Changelog](CHANGELOG.md)
 
 ### 核心工作流 / Core Workflow
 
@@ -157,7 +157,7 @@ Download the latest version from [Releases](https://github.com/sexyfeifan/Whisp/
 | 文件 / File | 发行版 / Distro |
 |---|---|
 | `Whisp_x.x.x_amd64.deb` | Ubuntu、Debian、Mint — **推荐 / Recommended** |
-| `Whisp_x.x.x-1.x86_64.rpm` | Fedora、RHEL、openSUSE |
+| `Whisp-x.x.x-1.x86_64.rpm` | Fedora、RHEL、openSUSE |
 | `Whisp_x.x.x_amd64.AppImage` | 通用便携版 / Universal portable |
 
 ---

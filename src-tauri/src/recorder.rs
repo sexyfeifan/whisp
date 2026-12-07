@@ -48,7 +48,8 @@ impl CaptureBuffer {
     fn append(&mut self, chunk: &[f32]) -> Option<f32> {
         self.samples.extend_from_slice(chunk);
         let mut level = None;
-        for frame in self.samples[self.processed..].chunks_exact(VAD_FRAME_SIZE) {
+        let (frames, _) = self.samples[self.processed..].as_chunks::<VAD_FRAME_SIZE>();
+        for frame in frames {
             self.processed += frame.len();
             let started_speech = self.vad.process_frame(frame);
             self.speech_seen |= started_speech;

@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.0.1 (2026-12-07)
+
+- Restarted Whisp's version numbering at 0.0.1 across the application and all installers.
+- Moved signed updates for the new release series to a separate feed. Install this release manually once when moving from 2.x.
+- Updated the recorder's VAD frame iteration to satisfy the current Clippy rule.
+
+
 ## v2.24.13 (2026-12-06)
 
 - Restored first-run defaults and repaired saved audio paths after legacy data migration.

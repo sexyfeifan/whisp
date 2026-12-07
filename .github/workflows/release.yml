@@ -463,7 +463,7 @@ jobs:
           npm ci --ignore-scripts
 
       # Sign the final bytes, including any post-build Windows Authenticode changes.
-      # Legacy clients use latest.json and will keep falling back to manual installers.
+      # Write the manifest for the update feed embedded in the tagged app.
       - name: Sign and verify updater assets
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.WHISP_UPDATER_SIGNING_PRIVATE_KEY }}
@@ -490,7 +490,9 @@ jobs:
           body: |
             > 本条目由 GitHub Actions 自动构建生成。
 
-            > 从 2.24.11 或更早版本升级时，请下载本页安装包覆盖安装一次。之后可在 Whisp 的「关于」中直接下载安装更新。
+            > 从 2.x 迁移到新版本系列时，请先退出 Whisp，再下载本页对应平台的安装包覆盖安装一次。Linux 的 `.deb` 或 `.rpm` 可能需要在包管理器中确认降级，也可以直接替换 AppImage。
+            >
+            > 安装后，可以在 Whisp 的「关于」页查看实际版本，并直接下载安装后续更新。
 
             ## Whisp 语音转文字工具
 
@@ -531,7 +533,7 @@ jobs:
             | `Whisp_x.x.x_x64-setup.exe` | Windows | NSIS 安装程序 **推荐** |
             | `Whisp_x.x.x_x64_en-US.msi` | Windows | MSI 安装包 |
             | `Whisp_x.x.x_amd64.deb` | Linux | Ubuntu/Debian **推荐** |
-            | `Whisp_x.x.x-1.x86_64.rpm` | Linux | Fedora/RHEL |
+            | `Whisp-x.x.x-1.x86_64.rpm` | Linux | Fedora/RHEL |
             | `Whisp_x.x.x_amd64.AppImage` | Linux | 通用便携版 |
 
       - name: Confirm all uploaded files and publish the release
