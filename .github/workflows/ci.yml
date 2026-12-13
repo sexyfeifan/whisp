@@ -139,14 +139,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
       - name: Verify version consistency
-        run: |
-          PKG_VERSION=$(node -p "require('./package.json').version")
-          CARGO_VERSION=$(grep '^version' src-tauri/Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
-          echo "package.json version: $PKG_VERSION"
-          echo "Cargo.toml version: $CARGO_VERSION"
-          if [ "$PKG_VERSION" != "$CARGO_VERSION" ]; then
-            echo "::error::Version mismatch: package.json ($PKG_VERSION) != Cargo.toml ($CARGO_VERSION)"
-            exit 1
-          fi
-          echo "✓ Versions are in sync: $PKG_VERSION"
+        run: npm run sync-version -- --check

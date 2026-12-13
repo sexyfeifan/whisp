@@ -1,6 +1,6 @@
 # Build and release Whisp for all supported platforms.
 #
-# Trigger: push a version tag (e.g., git tag v0.1.0 && git push --tags)
+# Trigger: push one release tag (e.g., git tag v0.0.3 && git push origin v0.0.3)
 #
 # Runner matrix:
 #   macOS ARM64  → macos-latest  (Apple Silicon, native)
@@ -88,45 +88,26 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
       - name: Verify version consistency
+        run: npm run sync-version -- --check
+
+      - name: Verify the release tag
         if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
           TAG_NAME: ${{ github.ref_name }}
         run: |
-          TAG_VERSION="${TAG_NAME#v}"
           PKG_VERSION=$(node -p "require('./package.json').version")
-          CARGO_VERSION=$(grep '^version' src-tauri/Cargo.toml | head -1 | sed 's/.*"\(.*\)"/\1/')
-          TAURI_VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
-
-          echo "Tag version:       $TAG_VERSION"
-          echo "package.json:      $PKG_VERSION"
-          echo "Cargo.toml:        $CARGO_VERSION"
-          echo "tauri.conf.json:   $TAURI_VERSION"
-
-          ERRORS=0
-          if [ "$PKG_VERSION" != "$TAG_VERSION" ]; then
-            echo "::error::Version mismatch: package.json ($PKG_VERSION) != tag ($TAG_VERSION)"
-            ERRORS=1
-          fi
-          if [ "$CARGO_VERSION" != "$TAG_VERSION" ]; then
-            echo "::error::Version mismatch: Cargo.toml ($CARGO_VERSION) != tag ($TAG_VERSION)"
-            ERRORS=1
-          fi
-          if [ "$TAURI_VERSION" != "$TAG_VERSION" ]; then
-            echo "::error::Version mismatch: tauri.conf.json ($TAURI_VERSION) != tag ($TAG_VERSION)"
-            ERRORS=1
-          fi
-          if [ "$ERRORS" -ne 0 ]; then
-            echo "::error::Fix: update all version fields to $TAG_VERSION before tagging"
+          if [ "$TAG_NAME" != "v$PKG_VERSION" ]; then
+            echo "::error::Version mismatch: tag ($TAG_NAME) must match package.json (v$PKG_VERSION)"
             exit 1
           fi
-          echo "Version verified: $TAG_VERSION"
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 22
+          echo "Release tag verified: $TAG_NAME"
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable

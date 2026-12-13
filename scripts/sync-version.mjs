@@ -38,11 +38,6 @@ function writeText(relPath, text) {
 }
 
 // ── Version extractors ──────────────────────────────────────────────────
-function getPackageLockVersion() {
-  const lock = readJson("package-lock.json");
-  return lock.version;
-}
-
 function getCargoTomlVersion() {
   const toml = readText("src-tauri/Cargo.toml");
   const m = toml.match(/^\[package\][\s\S]*?^version = "([^"]+)"/m);
@@ -51,7 +46,7 @@ function getCargoTomlVersion() {
 
 function getCargoLockVersion() {
   const lock = readText("src-tauri/Cargo.lock");
-  const m = lock.match(/\[\[package\]\]\nname = "whisp"\nversion = "([^"]+)"/);
+  const m = lock.match(/\[\[package\]\]\r?\nname = "whisp"\r?\nversion = "([^"]+)"/);
   return m ? m[1] : null;
 }
 
@@ -77,7 +72,7 @@ function syncCargoToml() {
 function syncCargoLock() {
   let lock = readText("src-tauri/Cargo.lock");
   lock = lock.replace(
-    /(\[\[package\]\]\nname = "whisp"\nversion = ")[^"]+("\n)/,
+    /(\[\[package\]\]\r?\nname = "whisp"\r?\nversion = ")[^"]+("\r?\n)/,
     `$1${version}$2`
   );
   writeText("src-tauri/Cargo.lock", lock);
@@ -131,9 +126,11 @@ function ensureChangelogEntry() {
 if (CHECK_MODE) {
   console.log("\nChecking version consistency…\n");
 
+  const packageLock = readJson("package-lock.json");
   const sources = [
     { name: "package.json",            ver: version },
-    { name: "package-lock.json",       ver: getPackageLockVersion() },
+    { name: "package-lock.json",       ver: packageLock.version },
+    { name: "package-lock.json root package", ver: packageLock.packages?.[""]?.version },
     { name: "src-tauri/Cargo.toml",    ver: getCargoTomlVersion() },
     { name: "src-tauri/Cargo.lock",    ver: getCargoLockVersion() },
     { name: "src-tauri/tauri.conf.json", ver: getTauriConfVersion() },
