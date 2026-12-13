@@ -54,11 +54,11 @@ pub fn trigger_recording(app: &AppHandle) {
         return;
     }
     let now = HOTKEY_CLOCK.elapsed().as_millis() as u64 + 1;
-    if LAST_SHORTCUT_TIME
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |last| {
-            (last == 0 || now.saturating_sub(last) >= DEBOUNCE_MS).then_some(now)
-        })
-        .is_err()
+    let last = LAST_SHORTCUT_TIME.load(Ordering::SeqCst);
+    if (last != 0 && now.saturating_sub(last) < DEBOUNCE_MS)
+        || LAST_SHORTCUT_TIME
+            .compare_exchange(last, now, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
         || SHORTCUT_PROCESSING
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()

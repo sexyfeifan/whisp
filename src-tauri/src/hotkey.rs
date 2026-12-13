@@ -10,7 +10,9 @@
 //!        immune to App Nap — the OS keeps the app responsive while monitoring).
 //! Windows: Uses SetWindowsHookExW low-level keyboard hook.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 /// Max duration (ms) between press and release to count as a "solo tap".
