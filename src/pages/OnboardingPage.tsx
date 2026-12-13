@@ -77,6 +77,7 @@ export function OnboardingPage(app: AppState) {
     settings, updateSettings, apiKeyStatus, apiKeyError, microphoneOk, accessibilityOk,
     showModelGuide, setShowModelGuide, settingsFeedback, savingSettings, persistSettings,
     handleEnableMicrophone, handleEnableAccessibility, setView, m, uiLanguage, canProceed,
+    setRecordingShortcut, shortcutConflictMsg,
   } = app;
 
   const [currentStep, setCurrentStep] = useState(0);
@@ -390,9 +391,19 @@ export function OnboardingPage(app: AppState) {
                   </div>
                   <motion.div initial={{ y: 10, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.1 }}>
                     {app.globalShortcutsSupported ? (
-                      <ShortcutInput shortcut={settings.shortcut} onCapture={(shortcut) => updateSettings({ shortcut })} invalidModifierText={m.invalidModifier} promptText={m.pressShortcut} />
+                      <ShortcutInput
+                        shortcut={settings.shortcut}
+                        onChange={setRecordingShortcut}
+                        invalidModifierText={m.invalidModifier}
+                        unsupportedKeyText={m.unsupportedShortcutKey}
+                        promptText={m.pressShortcut}
+                        savingText={m.saving}
+                      />
                     ) : (
                       <p className="text-xs text-[hsl(var(--steel))]">{m.manualRecordingHint}</p>
+                    )}
+                    {shortcutConflictMsg && (
+                      <p role="alert" className="text-xs mt-1" style={{ color: "hsl(var(--destructive))" }}>{m.shortcutConflict}: {shortcutConflictMsg}</p>
                     )}
                   </motion.div>
                 </motion.div>

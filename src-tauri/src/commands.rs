@@ -4,10 +4,7 @@ use crate::history::{
 };
 use crate::paste::EnigoState;
 use crate::settings::{self, AppSettings};
-use crate::shortcut::{
-    re_register_global_record_hotkey, re_register_shortcut, register_global_record_hotkey, register_shortcut,
-    unregister_global_record_hotkey,
-};
+use crate::shortcut;
 
 fn tr(ui_language: &str, zh: &str, en: &str, ja: &str, ko: &str) -> String {
     match ui_language {
@@ -100,23 +97,6 @@ pub fn save_settings(app: AppHandle, settings: AppSettings) -> Result<(), String
     let old_settings = settings::get_settings();
     settings::save_settings(&settings)?;
 
-    // Hot-reload shortcut if changed
-    if settings.shortcut != old_settings.shortcut {
-        re_register_shortcut(&app, &old_settings.shortcut, &settings);
-    }
-
-    // Hot-reload global record hotkey if changed
-    if settings.global_hotkey != old_settings.global_hotkey
-        || settings.global_hotkey_enabled != old_settings.global_hotkey_enabled
-    {
-        re_register_global_record_hotkey(
-            &app,
-            &old_settings.global_hotkey,
-            &settings.global_hotkey,
-            settings.global_hotkey_enabled,
-        );
-    }
-
     // Apply launch-at-startup if changed
     if settings.launch_at_startup != old_settings.launch_at_startup {
         let autolaunch = app.autolaunch();
@@ -174,19 +154,23 @@ pub async fn validate_api_key(
 }
 
 #[tauri::command]
-pub fn pause_shortcut(app: AppHandle) {
-    crate::hotkey::pause();
-    let settings = settings::get_settings();
-    crate::shortcut::unregister_shortcut(&app, &settings.shortcut);
-    log::info!("Shortcuts paused for capture");
+pub fn pause_shortcut(app: AppHandle) -> Result<(), String> {
+    shortcut::pause_recording_shortcuts(&app)
 }
 
 #[tauri::command]
-pub fn resume_shortcut(app: AppHandle) {
-    crate::hotkey::resume();
-    let settings = settings::get_settings();
-    register_shortcut(&app, &settings);
-    log::info!("Shortcuts resumed");
+pub fn resume_shortcut(app: AppHandle) -> Result<(), String> {
+    shortcut::resume_recording_shortcuts(&app, &settings::get_settings())
+}
+
+#[tauri::command]
+pub fn set_recording_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
+    if !shortcut::supported() {
+        return Err("Global shortcuts are unavailable in this desktop session.".into());
+    }
+    let shortcut = shortcut.trim();
+    let current = settings::get_settings();
+    shortcut::update_primary_shortcut(&app, &current, shortcut, || settings::save_recording_shortcut(shortcut))
 }
 
 /// Return a list of common hardware key names that can be used in hotkey combinations.
@@ -293,44 +277,23 @@ pub fn list_global_shortcuts() -> Vec<&'static str> {
 /// Example key: "Ctrl+Shift+R"
 #[tauri::command]
 pub fn set_global_record_hotkey(app: AppHandle, key: String) -> Result<(), String> {
-    log::info!("set_global_record_hotkey: {}", key);
-
-    // Unregister any existing hotkey first
-    let old_settings = settings::get_settings();
-    if !old_settings.global_hotkey.is_empty() {
-        unregister_global_record_hotkey(&app, &old_settings.global_hotkey);
+    let key = key.trim();
+    if !key.is_empty() && !shortcut::supported() {
+        return Err("Global shortcuts are unavailable in this desktop session.".into());
     }
-
-    // Register the new hotkey
-    if !key.is_empty() {
-        register_global_record_hotkey(&app, &key)?;
-    }
-
-    // Save to settings
-    let mut s = old_settings;
-    s.global_hotkey = key;
-    s.global_hotkey_enabled = true;
-    settings::save_settings(&s)?;
-
-    Ok(())
+    let current = settings::get_settings();
+    shortcut::update_legacy_shortcut(&app, &current, key, || {
+        settings::save_legacy_recording_shortcut(key, true)
+    })
 }
 
 /// Clear (unregister) the global recording hotkey.
 #[tauri::command]
 pub fn clear_global_record_hotkey(app: AppHandle) -> Result<(), String> {
-    log::info!("clear_global_record_hotkey");
-
-    let old_settings = settings::get_settings();
-    if !old_settings.global_hotkey.is_empty() {
-        unregister_global_record_hotkey(&app, &old_settings.global_hotkey);
-    }
-
-    let mut s = old_settings;
-    s.global_hotkey = String::new();
-    s.global_hotkey_enabled = false;
-    settings::save_settings(&s)?;
-
-    Ok(())
+    let current = settings::get_settings();
+    shortcut::update_legacy_shortcut(&app, &current, "", || {
+        settings::save_legacy_recording_shortcut("", false)
+    })
 }
 
 #[tauri::command]
@@ -1224,7 +1187,8 @@ pub fn import_settings_json(app: AppHandle, json: String) -> Result<String, Stri
     let value: serde_json::Value = serde_json::from_str(&json).map_err(|e| format!("Invalid JSON: {}", e))?;
     let obj = value.as_object().ok_or("JSON must be an object")?;
 
-    let mut s = settings::get_settings();
+    let current = settings::get_settings();
+    let mut s = current.clone();
     import_transcription_preferences(&mut s, obj);
 
     if let Some(v) = obj.get("api_base_url").and_then(|v| v.as_str()) {
@@ -1303,15 +1267,35 @@ pub fn import_settings_json(app: AppHandle, json: String) -> Result<String, Stri
         s.translation_target = v.to_string();
     }
 
-    let old_settings = settings::get_settings();
-    settings::save_settings(&s).map_err(|e| e.to_string())?;
-
-    if s.shortcut != old_settings.shortcut {
-        re_register_shortcut(&app, &old_settings.shortcut, &s);
+    if let Some(warning) = save_imported_settings(&app, &current, &s)? {
+        return Ok(format!("Settings imported. {warning}"));
     }
 
     log::info!("Settings imported successfully");
     Ok("Settings imported successfully".to_string())
+}
+
+fn save_imported_settings(
+    app: &AppHandle,
+    current: &AppSettings,
+    imported: &AppSettings,
+) -> Result<Option<String>, String> {
+    if current.shortcut == imported.shortcut {
+        settings::save_settings(imported)?;
+        return Ok(None);
+    }
+    let result = shortcut::update_primary_shortcut(app, current, &imported.shortcut, || {
+        settings::save_imported_settings(imported)
+    });
+    match result {
+        Ok(()) => Ok(None),
+        Err(error) => {
+            settings::save_settings(imported)?;
+            let warning = format!("Recording shortcut skipped: {error}");
+            log::warn!("{warning}");
+            Ok(Some(warning))
+        }
+    }
 }
 
 // --- Offline Whisper Engine Commands ---
@@ -1731,7 +1715,8 @@ pub fn import_full_backup(
     if let Some(json_str) = backup_settings_json {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&json_str) {
             if let Some(obj) = value.as_object() {
-                let mut s = settings::get_settings();
+                let current = settings::get_settings();
+                let mut s = current.clone();
                 import_transcription_preferences(&mut s, obj);
                 // Merge: only overwrite fields present in the backup
                 if let Some(v) = obj.get("api_base_url").and_then(|v| v.as_str()) {
@@ -1820,11 +1805,10 @@ pub fn import_full_backup(
                 if let Some(v) = obj.get("waveform_preview_enabled").and_then(|v| v.as_bool()) {
                     s.waveform_preview_enabled = v;
                 }
-                // Apply shortcut changes
-                let old_settings = settings::get_settings();
-                settings::save_settings(&s).map_err(|e| format!("Failed to save imported settings: {e}"))?;
-                if s.shortcut != old_settings.shortcut {
-                    re_register_shortcut(&app, &old_settings.shortcut, &s);
+                if let Some(warning) = save_imported_settings(&app, &current, &s)
+                    .map_err(|e| format!("Failed to save imported settings: {e}"))?
+                {
+                    errors.push(warning);
                 }
                 settings_imported = true;
             }

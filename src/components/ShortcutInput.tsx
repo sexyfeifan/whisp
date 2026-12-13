@@ -1,71 +1,153 @@
-import { useState, useEffect, useRef } from "react";
-import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { KeyboardEvent, MouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { codeToTauriKey, translateShortcut } from "../lib/utils";
+import { keyEventToShortcut, translateShortcut } from "../lib/utils";
+
+const modifierKeys = ["Control", "Shift", "Alt", "Meta", "AltGraph", "OS"];
+type PressedShortcut = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey"> & { value: string };
 
 export function ShortcutInput({
-  shortcut, onCapture, invalidModifierText, promptText,
+  shortcut, onChange, invalidModifierText, unsupportedKeyText, promptText, savingText, resetText,
 }: {
-  shortcut: string; onCapture: (shortcut: string) => void;
-  invalidModifierText: string; promptText: string;
+  shortcut: string;
+  onChange: (shortcut: string) => Promise<void>;
+  invalidModifierText: string;
+  unsupportedKeyText: string;
+  promptText: string;
+  savingText: string;
+  resetText?: string;
 }) {
-  const [recording, setRecording] = useState(false);
+  const [phase, setPhase] = useState<"idle" | "preparing" | "capturing" | "saving">("idle");
   const [error, setError] = useState<string | null>(null);
-  const pausedRef = useRef(false);
+  const resolveCapture = useRef<((value: string | null) => void) | null>(null);
+  const pressedShortcut = useRef<PressedShortcut | null>(null);
 
-  useEffect(() => {
-    return () => {
-      if (pausedRef.current) { void invoke("resume_shortcut"); pausedRef.current = false; }
-    };
+  const finishCapture = useCallback((value: string | null = null) => {
+    const resolve = resolveCapture.current;
+    resolveCapture.current = null;
+    pressedShortcut.current = null;
+    resolve?.(value);
   }, []);
 
-  const handleClick = async () => {
-    if (recording) return;
-    if (!pausedRef.current) { pausedRef.current = true; await invoke("pause_shortcut"); }
-    setRecording(true); setError(null);
+  useEffect(() => {
+    const cancelCapture = () => finishCapture();
+    window.addEventListener("blur", cancelCapture);
+    return () => {
+      window.removeEventListener("blur", cancelCapture);
+      cancelCapture();
+    };
+  }, [finishCapture]);
+
+  const applyShortcut = async (value: string) => {
+    setPhase("saving");
+    setError(null);
+    try {
+      await onChange(value);
+    } catch (error) {
+      setError(String(error));
+    }
   };
 
-  const handleBlur = async () => {
-    setRecording(false);
-    if (pausedRef.current) { pausedRef.current = false; await invoke("resume_shortcut"); }
+  const handleClick = async (event: MouseEvent<HTMLButtonElement>) => {
+    if (phase !== "idle") return;
+    event.currentTarget.focus();
+    setPhase("preparing");
+    setError(null);
+
+    const captured = new Promise<string | null>((resolve) => { resolveCapture.current = resolve; });
+    try {
+      await invoke("pause_shortcut");
+      if (resolveCapture.current) setPhase("capturing");
+      const value = await captured;
+      if (value !== null) await applyShortcut(value);
+    } catch (error) {
+      setError(String(error));
+    } finally {
+      finishCapture();
+      try {
+        await invoke("resume_shortcut");
+      } catch (error) {
+        setError((current) => current ?? String(error));
+      }
+      setPhase("idle");
+    }
   };
 
-  const handleKeyDown = async (event: React.KeyboardEvent) => {
-    if (!recording) return;
-    event.preventDefault(); event.stopPropagation();
-    if (["Control", "Shift", "Alt", "Meta"].includes(event.key)) return;
-    if (!event.metaKey && !event.ctrlKey && !event.altKey) { setError(invalidModifierText); return; }
-    const mainKey = codeToTauriKey(event.code);
-    if (!mainKey) return;
-    const parts: string[] = [];
-    if (event.metaKey || event.ctrlKey) parts.push("CmdOrCtrl");
-    if (event.shiftKey) parts.push("Shift");
-    if (event.altKey) parts.push("Alt");
-    parts.push(mainKey);
-    setError(null); setRecording(false); onCapture(parts.join("+"));
-    if (pausedRef.current) { pausedRef.current = false; await invoke("resume_shortcut"); }
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (phase !== "capturing" && phase !== "preparing") return;
+    const hasModifier = event.metaKey || event.ctrlKey || event.altKey;
+    if (event.key === "Tab" && !hasModifier) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape" && !hasModifier) {
+      setError(null);
+      finishCapture();
+      return;
+    }
+    if (phase === "preparing" || !resolveCapture.current || pressedShortcut.current ||
+        event.repeat || event.nativeEvent.isComposing || modifierKeys.includes(event.key)) return;
+    if (!hasModifier) {
+      setError(invalidModifierText);
+      return;
+    }
+    const value = keyEventToShortcut(event);
+    if (!value) {
+      setError(unsupportedKeyText);
+      return;
+    }
+    const { code, metaKey, ctrlKey, shiftKey, altKey } = event;
+    pressedShortcut.current = { value, code, metaKey, ctrlKey, shiftKey, altKey };
+    setError(null);
   };
+
+  const handleKeyUp = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const pressed = pressedShortcut.current;
+    if (!pressed) return;
+
+    // WebKit can skip the main key's keyup while Command is held.
+    const releasedModifier = (pressed.metaKey && !event.metaKey) || (pressed.ctrlKey && !event.ctrlKey) ||
+      (pressed.shiftKey && !event.shiftKey) || (pressed.altKey && !event.altKey);
+    if (event.code !== pressed.code && !releasedModifier) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    finishCapture(pressed.value);
+  };
+
+  const handleReset = async () => {
+    await applyShortcut("");
+    setPhase("idle");
+  };
+
+  const capturing = phase === "preparing" || phase === "capturing";
+  const label = phase === "capturing" ? promptText : phase === "saving" ? savingText : translateShortcut(shortcut);
 
   return (
     <div>
-      <div
-        tabIndex={0}
-        role="button"
-        aria-label={recording ? promptText : translateShortcut(shortcut)}
-        className="w-full px-3 py-2 rounded-lg text-sm outline-none text-center cursor-pointer"
+      <button
+        type="button"
+        aria-busy={phase === "preparing" || phase === "saving"}
+        className="w-full px-3 py-2 rounded-lg text-sm text-center cursor-pointer"
         style={{
           background: "hsl(var(--canvas))",
-          border: recording ? "1px solid hsl(var(--primary))" : error ? "1px solid hsl(var(--destructive))" : "1px solid hsl(var(--hairline))",
-          color: "hsl(var(--ink))",
+          border: capturing ? "1px solid hsl(var(--primary))" : error ? "1px solid hsl(var(--destructive))" : "1px solid hsl(var(--hairline))",
+          color: capturing ? "hsl(var(--primary))" : "hsl(var(--ink))",
         }}
         onClick={handleClick}
-        onBlur={handleBlur}
+        onBlur={() => finishCapture()}
         onKeyDown={handleKeyDown}
+        onKeyUp={handleKeyUp}
       >
-        {recording ? <span style={{ color: "hsl(var(--primary))" }}>{promptText}</span> : translateShortcut(shortcut)}
-      </div>
+        {label}
+      </button>
+      {resetText && shortcut && (
+        <button type="button" onClick={handleReset} disabled={phase !== "idle"} className="text-xs mt-1" style={{ color: "hsl(var(--primary))" }}>
+          {resetText}
+        </button>
+      )}
       {error && (
-        <p className="text-xs mt-1" style={{ color: "hsl(var(--destructive))" }}>{error}</p>
+        <p role="alert" className="text-xs mt-1" style={{ color: "hsl(var(--destructive))" }}>{error}</p>
       )}
     </div>
   );

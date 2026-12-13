@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.0.3 (2026-12-13)
+
+- Fixed recording shortcut capture in Settings and first-run setup, including distinct Command, Control, and Windows keys.
+- Verified that a new shortcut registers before saving it, and kept the previous shortcut when the new combination is unavailable.
+
+
 ## v0.0.2 (2026-12-07)
 
 - Removed the obsolete Whisp version from the setup screen. About, Settings, and Diagnostics continue to show the installed version.

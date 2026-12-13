@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { codeToTauriKey, formatDuration, formatPlaybackTime, formatTemplate } from "./utils";
+import { codeToTauriKey, formatDuration, formatPlaybackTime, formatTemplate, keyEventToShortcut } from "./utils";
 
 describe("codeToTauriKey", () => {
   it("maps letter, number, function, and navigation keys", () => {
@@ -11,6 +11,17 @@ describe("codeToTauriKey", () => {
 
   it("rejects unsupported codes", () => {
     expect(codeToTauriKey("Unidentified")).toBeNull();
+    expect(codeToTauriKey("F25")).toBeNull();
+  });
+});
+
+describe("keyEventToShortcut", () => {
+  const event = { code: "KeyR", ctrlKey: false, metaKey: false, shiftKey: false, altKey: false };
+
+  it("preserves the pressed Control and Meta keys independently", () => {
+    expect(keyEventToShortcut({ ...event, ctrlKey: true })).toBe("Ctrl+R");
+    expect(keyEventToShortcut({ ...event, metaKey: true })).toBe("Super+R");
+    expect(keyEventToShortcut({ ...event, ctrlKey: true, metaKey: true, altKey: true, shiftKey: true })).toBe("Super+Ctrl+Shift+Alt+R");
   });
 });
 

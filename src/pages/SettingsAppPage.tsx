@@ -92,7 +92,7 @@ function SettingsAppContent(app: AppState) {
     settings, updateSettings, microphoneOk, accessibilityOk, handleEnableMicrophone,
     handleEnableAccessibility, persistSettings, savingSettings, settingsFeedback,
     setSettingsFeedback, loadSettings, setView, updateStatus, updateInfo, appVersion,
-    checkForUpdates, downloading, downloadMsg, downloadAndInstall, shortcutConflictMsg,
+    checkForUpdates, downloading, downloadMsg, downloadAndInstall, shortcutConflictMsg, setRecordingShortcut,
     m, uiLanguage,
   } = app;
   const [openingPermissionSettings, setOpeningPermissionSettings] = useState(false);
@@ -140,15 +140,20 @@ function SettingsAppContent(app: AppState) {
           <div>
             <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.shortcut}</label>
             {app.globalShortcutsSupported ? (
-              <ShortcutInput shortcut={settings.shortcut} onCapture={(shortcut) => updateSettings({ shortcut })} invalidModifierText={m.invalidModifier} promptText={m.pressShortcut} />
+              <ShortcutInput
+                shortcut={settings.shortcut}
+                onChange={setRecordingShortcut}
+                invalidModifierText={m.invalidModifier}
+                unsupportedKeyText={m.unsupportedShortcutKey}
+                promptText={m.pressShortcut}
+                savingText={m.saving}
+                resetText={m.resetToDefault}
+              />
             ) : (
               <p className="text-xs text-[hsl(var(--steel))]">{m.manualRecordingHint}</p>
             )}
-            {app.globalShortcutsSupported && settings.shortcut && (
-              <button onClick={() => updateSettings({ shortcut: "" })} className="text-xs mt-1" style={{ color: "hsl(var(--primary))" }}>{m.resetToDefault}</button>
-            )}
             {shortcutConflictMsg && (
-              <p className="text-xs mt-1" style={{ color: "hsl(var(--destructive))" }}>{m.shortcutConflict}: {shortcutConflictMsg}</p>
+              <p role="alert" className="text-xs mt-1" style={{ color: "hsl(var(--destructive))" }}>{m.shortcutConflict}: {shortcutConflictMsg}</p>
             )}
           </div>
           <div className="space-y-3">

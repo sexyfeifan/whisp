@@ -76,6 +76,7 @@ export interface AppState {
   navItems: Array<{ id: View; icon: React.ReactNode; label: string }>;
   embedded?: boolean;
   updateSettings: (patch: Partial<AppSettings>) => void;
+  setRecordingShortcut: (shortcut: string) => Promise<void>;
   persistSettings: (patch?: Partial<AppSettings>, successMessage?: string) => Promise<boolean>;
   testApiKey: (apiKey: string, apiBaseUrl: string, model: string) => Promise<void>;
   copyText: (text: string, id: number) => Promise<void>;
@@ -431,6 +432,12 @@ export function useApp(): AppState {
     }, 800);
   }, []);
 
+  const setRecordingShortcut = useCallback(async (shortcut: string) => {
+    setShortcutConflictMsg(null);
+    await invoke("set_recording_shortcut", { shortcut });
+    setSettings((current) => current ? { ...current, shortcut } : current);
+  }, []);
+
   const persistSettings = useCallback(async (patch?: Partial<AppSettings>, successMessage = m.settingsSaved) => {
     if (!settings) return false;
     window.clearTimeout(autoSaveTimerRef.current);
@@ -703,7 +710,7 @@ export function useApp(): AppState {
  audioPaused, logs, logsAutoScroll,
     setLogsAutoScroll, logContainerRef, defaultPolishPrompt, darkMode, setDarkMode,
     uiLanguage, m, stats, todayCount, hasApiConfig, canProceed,
-    navItems, updateSettings, persistSettings, testApiKey,
+    navItems, updateSettings, setRecordingShortcut, persistSettings, testApiKey,
     copyText, playAudio, loadLogs, clearLogs, copyAllLogs, flushAutoSave,
     deleteEntry, deleteSelected, clearHistory, retryEntry, loadHistory, loadSettings,
     startRecording,

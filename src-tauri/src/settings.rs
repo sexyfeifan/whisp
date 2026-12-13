@@ -450,6 +450,14 @@ pub fn migrate_legacy_credentials() {
 }
 
 pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
+    save_preferences(settings, false)
+}
+
+pub fn save_imported_settings(settings: &AppSettings) -> Result<(), String> {
+    save_preferences(settings, true)
+}
+
+fn save_preferences(settings: &AppSettings, import_shortcut: bool) -> Result<(), String> {
     let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let path = settings_path();
     let disk = load_disk_settings(&path);
@@ -458,6 +466,12 @@ pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
     load_with_env(&mut current);
 
     let mut next = settings.clone();
+    // The shortcut commands own these fields. A whole-settings save can carry an older snapshot.
+    if !import_shortcut {
+        next.shortcut.clone_from(&stored.shortcut);
+    }
+    next.global_hotkey.clone_from(&stored.global_hotkey);
+    next.global_hotkey_enabled = stored.global_hotkey_enabled;
     next.normalize();
     clear_moved_credentials(&current, &mut next);
     for slot in Credential::ALL {
@@ -469,6 +483,25 @@ pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
         next.api_key.clear();
     }
     persist_settings(&path, &disk, &stored, &next)
+}
+
+pub fn save_recording_shortcut(shortcut: &str) -> Result<(), String> {
+    update_shortcut_settings(|settings| settings.shortcut = shortcut.to_owned())
+}
+
+pub fn save_legacy_recording_shortcut(shortcut: &str, enabled: bool) -> Result<(), String> {
+    update_shortcut_settings(|settings| {
+        settings.global_hotkey = shortcut.to_owned();
+        settings.global_hotkey_enabled = enabled;
+    })
+}
+
+fn update_shortcut_settings(update: impl FnOnce(&mut AppSettings)) -> Result<(), String> {
+    let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let path = settings_path();
+    let mut disk = load_disk_settings(&path);
+    update(&mut disk.config);
+    crate::write_json_atomically(&path, &disk).map_err(|error| error.to_string())
 }
 
 pub fn save_overlay_position(x: f64, y: f64) -> Result<(), String> {

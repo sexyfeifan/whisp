@@ -15,26 +15,11 @@ use std::time::Instant;
 
 /// Max duration (ms) between press and release to count as a "solo tap".
 const SOLO_TAP_MAX_MS: u64 = 400;
-/// Debounce interval (ms) to prevent double-fires.
-const DEBOUNCE_MS: u64 = 500;
-
 static CALLBACK: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
-static DEBOUNCE_LAST: AtomicU64 = AtomicU64::new(0);
 static PAUSED: AtomicBool = AtomicBool::new(false);
 static MONOTONIC_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
 fn trigger_callback() {
-    if PAUSED.load(Ordering::SeqCst) {
-        return;
-    }
-    let now = now_ms();
-    let last = DEBOUNCE_LAST.load(Ordering::SeqCst);
-    // Skip debounce check on the very first trigger (last == 0 means never fired)
-    if last != 0 && now.saturating_sub(last) < DEBOUNCE_MS {
-        return;
-    }
-    DEBOUNCE_LAST.store(now, Ordering::SeqCst);
-
     if let Some(cb) = CALLBACK.get() {
         cb();
     }
@@ -52,6 +37,10 @@ pub fn pause() {
 /// Re-enable the native hotkey.
 pub fn resume() {
     PAUSED.store(false, Ordering::SeqCst);
+}
+
+pub fn is_paused() -> bool {
+    PAUSED.load(Ordering::SeqCst)
 }
 
 /// Start the native hotkey monitor.

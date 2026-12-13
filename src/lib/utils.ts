@@ -1,6 +1,6 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { isMac, modKey, defaultHotkey, localeMap } from "./constants";
+import { isLinux, isMac, modKey, defaultHotkey, localeMap } from "./constants";
 import type { UiLanguage } from "./constants";
 
 export function cn(...inputs: ClassValue[]) {
@@ -12,15 +12,16 @@ export function translateShortcut(shortcut: string): string {
   return shortcut
     .replace("CmdOrCtrl", modKey)
     .replace("Cmd", "\u2318")
+    .replace("Super", isMac ? "\u2318" : isLinux ? "Super" : "Win")
     .replace("Shift", "\u21e7")
     .replace("Alt", isMac ? "\u2325" : "Alt")
     .replace(/\+/g, " ");
 }
 
 export function codeToTauriKey(code: string): string | null {
-  if (code.startsWith("Key") && code.length === 4) return code.charAt(3);
-  if (code.startsWith("Digit") && code.length === 6) return code.charAt(5);
-  if (/^F\d{1,2}$/.test(code)) return code;
+  if (/^Key[A-Z]$/.test(code)) return code.charAt(3);
+  if (/^Digit\d$/.test(code)) return code.charAt(5);
+  if (/^F(?:[1-9]|1\d|2[0-4])$/.test(code)) return code;
   const map: Record<string, string> = {
     Space: "Space", Tab: "Tab", Enter: "Enter", Escape: "Escape",
     Backspace: "Backspace", Delete: "Delete", ArrowUp: "Up", ArrowDown: "Down",
@@ -30,6 +31,21 @@ export function codeToTauriKey(code: string): string | null {
     Quote: "'", Comma: ",", Period: ".", Slash: "/", Backquote: "`",
   };
   return map[code] ?? null;
+}
+
+export function keyEventToShortcut(
+  event: Pick<KeyboardEvent, "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">,
+): string | null {
+  const mainKey = codeToTauriKey(event.code);
+  if (!mainKey) return null;
+
+  const parts: string[] = [];
+  if (event.metaKey) parts.push("Super");
+  if (event.ctrlKey) parts.push("Ctrl");
+  if (event.shiftKey) parts.push("Shift");
+  if (event.altKey) parts.push("Alt");
+  parts.push(mainKey);
+  return parts.join("+");
 }
 
 export function formatTemplate(template: string, values: Record<string, string>): string {

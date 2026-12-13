@@ -25,7 +25,6 @@ mod whisper;
 
 use history::{HistoryManager, NewHistoryEntry, STATUS_FAILED, STATUS_SUCCESS};
 use recorder::{audio_rms, encode_wav, is_mostly_silent, trim_silence, AudioRecorder};
-use shortcut::SHORTCUT_PROCESSING;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -269,6 +268,7 @@ pub fn run() {
             commands::save_overlay_position,
             commands::pause_shortcut,
             commands::resume_shortcut,
+            commands::set_recording_shortcut,
             commands::list_global_shortcuts,
             commands::set_global_record_hotkey,
             commands::clear_global_record_hotkey,
@@ -461,34 +461,14 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            // Start native hotkey monitor (Right Command on macOS, Right Ctrl on Windows)
-            // hotkey.rs already has its own 500ms debounce, so we only need the CAS guard here.
+            // Solo modifier taps and registered combinations share a debounce.
             let hotkey_handle = app_handle.clone();
-            hotkey::start(move || {
-                if SHORTCUT_PROCESSING
-                    .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                    .is_err()
-                {
-                    return;
-                }
+            hotkey::start(move || shortcut::trigger_recording(&hotkey_handle));
 
-                log::info!("Native hotkey triggered");
-                let h = hotkey_handle.clone();
-                std::thread::spawn(move || {
-                    toggle_recording(&h);
-                    SHORTCUT_PROCESSING.store(false, Ordering::SeqCst);
-                });
-            });
-
-            // Register global shortcut (secondary, user-configurable)
             let settings = settings::get_settings();
-            shortcut::register_shortcut(&app_handle, &settings);
-
-            // Register global record hotkey (Ctrl+Shift+R from any app)
-            if shortcut::supported() && settings.global_hotkey_enabled && !settings.global_hotkey.is_empty() {
-                if let Err(e) = shortcut::register_global_record_hotkey(&app_handle, &settings.global_hotkey) {
-                    log::error!("Failed to register global record hotkey: {}", e);
-                }
+            if let Err(error) = shortcut::register_saved_shortcuts(&app_handle, &settings) {
+                log::error!("{error}");
+                let _ = app_handle.emit("shortcut-conflict", error);
             }
 
             // Listen for silence auto-stop from recorder worker
