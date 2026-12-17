@@ -83,7 +83,8 @@ pub async fn transcribe_audio(audio: RecordedAudio, config: WhisperConfig) -> Re
     .context("Local Whisper worker stopped")?
 }
 
-pub async fn transcribe_wav(wav: Vec<u8>, config: WhisperConfig) -> Result<WhisperResult> {
+pub async fn transcribe_wav(wav: impl Into<std::sync::Arc<Vec<u8>>>, config: WhisperConfig) -> Result<WhisperResult> {
+    let wav = wav.into();
     tokio::task::spawn_blocking(move || {
         let audio = decode_wav(&wav)?;
         let engine = WhisperEngine::new();

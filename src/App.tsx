@@ -37,9 +37,8 @@ function WorkspaceHeader({ darkMode, setDarkMode, flushAutoSave, setView, startR
         <button
           type="button"
           className="workspace-header-button"
-          onClick={() => {
-            flushAutoSave();
-            setView("settings");
+          onClick={async () => {
+            if (await flushAutoSave()) setView("settings");
           }}
         >
           <Settings size={15} aria-hidden="true" />

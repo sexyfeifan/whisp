@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { Keyboard, Settings as SettingsIcon, Download, Check, ExternalLink, X, FileText, FolderSync } from "lucide-react";
+import { Keyboard, Settings as SettingsIcon, Download, Check, X, FileText, FolderSync } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { ReleaseLink, UpdateRecovery } from "../components/UpdateRecovery";
 import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
 import { Input } from "../components/ui/input";
@@ -91,7 +91,7 @@ function SettingsAppContent(app: AppState) {
   const {
     settings, updateSettings, microphoneOk, accessibilityOk, handleEnableMicrophone,
     handleEnableAccessibility, persistSettings, savingSettings, settingsFeedback,
-    setSettingsFeedback, loadSettings, setView, updateStatus, updateInfo, appVersion,
+    setSettingsFeedback, importSettings, setView, updateStatus, updateInfo, appVersion,
     checkForUpdates, downloading, downloadMsg, downloadAndInstall, shortcutConflictMsg, setRecordingShortcut,
     m, uiLanguage,
   } = app;
@@ -222,7 +222,19 @@ function SettingsAppContent(app: AppState) {
           title={m.appSettings}
           description={m.appSettingsDesc}
         >
-          <ToggleRow label={m.launchAtStartup} description={m.launchAtStartupDesc} value={settings.launch_at_startup} onChange={(value) => updateSettings({ launch_at_startup: value })} />
+          <ToggleRow
+            label={m.launchAtStartup}
+            description={m.launchAtStartupDesc}
+            value={settings.launch_at_startup}
+            disabled={savingSettings}
+            onChange={(value) => void persistSettings({ launch_at_startup: value })}
+          />
+          {app.startupWarning && (
+            <div role="alert" className="flex items-center gap-3 text-xs text-[hsl(var(--destructive))]">
+              <span className="flex-1">{app.startupWarning}</span>
+              <Button size="sm" variant="secondary" disabled={savingSettings} onClick={app.retryStartup}>{m.retry}</Button>
+            </div>
+          )}
           <div className="flex items-center justify-between p-3 rounded-lg" style={{ border: "1px solid hsl(var(--hairline))" }}>
             <div>
               <div className="text-sm font-medium" style={{ color: "hsl(var(--ink))" }}>{m.checkForUpdates}</div>
@@ -232,7 +244,7 @@ function SettingsAppContent(app: AppState) {
               variant="secondary"
               size="sm"
               onClick={checkForUpdates}
-              disabled={updateStatus === "checking"}
+              disabled={updateStatus === "checking" || downloading}
             >
               {updateStatus === "checking" ? m.checkingUpdates : m.checkForUpdates}
             </Button>
@@ -242,9 +254,7 @@ function SettingsAppContent(app: AppState) {
               <Check size={14} /> {m.upToDate}
             </div>
           )}
-          {updateStatus === "error" && (
-            <div className="text-xs" style={{ color: "hsl(var(--destructive))" }}>{m.updateError}</div>
-          )}
+          <UpdateRecovery {...app} />
           {updateStatus === "available" && updateInfo && (
             <div className="space-y-2">
               <div className="flex items-center gap-2">
@@ -269,16 +279,11 @@ function SettingsAppContent(app: AppState) {
                   {downloading ? (downloadMsg || m.checkingUpdates) : `${m.downloadUpdate} v${updateInfo.latestVersion}`}
                 </Button>}
                 {downloadMsg && !downloading && (
-                  <div className="w-full text-xs mt-1 p-2 rounded-lg" style={{ background: downloadMsg.startsWith(m.downloadFailed) || downloadMsg === m.noDownloadableAsset ? "hsl(var(--destructive) / 0.1)" : "hsl(var(--success) / 0.1)", color: downloadMsg.startsWith(m.downloadFailed) || downloadMsg === m.noDownloadableAsset ? "hsl(var(--destructive))" : "hsl(var(--success))" }}>
+                  <div className="w-full text-xs mt-1 p-2 rounded-lg" style={{ background: "hsl(var(--success) / 0.1)", color: "hsl(var(--success))" }}>
                     {downloadMsg}
                   </div>
                 )}
-                {updateInfo.releaseUrl && (
-                  <Button variant="secondary" size="sm" onClick={() => openUrl(updateInfo.releaseUrl)}>
-                    <ExternalLink size={12} className="mr-1" />
-                    {m.viewOnGitHub}
-                  </Button>
-                )}
+                <ReleaseLink url={updateInfo.releaseUrl} label={m.viewOnGitHub} disabled={downloading} />
               </div>
             </div>
           )}
@@ -293,12 +298,13 @@ function SettingsAppContent(app: AppState) {
             <Button
               variant="secondary"
               className="flex-1"
+              disabled={savingSettings}
               onClick={async () => {
                 try {
+                  if (!await app.flushAutoSave()) return;
                   const json = await invoke<string>("export_settings_json");
                   await writeText(json);
                   setSettingsFeedback({ tone: "success", message: m.settingsExported });
-                  setTimeout(() => setSettingsFeedback(null), 3000);
                 } catch (error) {
                   setSettingsFeedback({ tone: "error", message: String(error) });
                 }
@@ -309,6 +315,7 @@ function SettingsAppContent(app: AppState) {
             <Button
               variant="primary"
               className="flex-1"
+              disabled={savingSettings}
               onClick={async () => {
                 try {
                   const text = await navigator.clipboard.readText();
@@ -316,10 +323,7 @@ function SettingsAppContent(app: AppState) {
                     setSettingsFeedback({ tone: "error", message: m.importSettingsError });
                     return;
                   }
-                  const result = await invoke<string>("import_settings_json", { json: text });
-                  await loadSettings();
-                  setSettingsFeedback({ tone: "success", message: result });
-                  setTimeout(() => setSettingsFeedback(null), 3000);
+                  await importSettings(text);
                 } catch (error) {
                   setSettingsFeedback({ tone: "error", message: String(error) });
                 }

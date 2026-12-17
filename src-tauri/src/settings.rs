@@ -457,6 +457,17 @@ pub fn save_imported_settings(settings: &AppSettings) -> Result<(), String> {
     save_preferences(settings, true)
 }
 
+fn preserve_independent_settings(stored: &AppSettings, next: &mut AppSettings, import_shortcut: bool) {
+    // The overlay and shortcut commands write independently of the main window's draft.
+    next.overlay_x = stored.overlay_x;
+    next.overlay_y = stored.overlay_y;
+    if !import_shortcut {
+        next.shortcut.clone_from(&stored.shortcut);
+    }
+    next.global_hotkey.clone_from(&stored.global_hotkey);
+    next.global_hotkey_enabled = stored.global_hotkey_enabled;
+}
+
 fn save_preferences(settings: &AppSettings, import_shortcut: bool) -> Result<(), String> {
     let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let path = settings_path();
@@ -466,12 +477,7 @@ fn save_preferences(settings: &AppSettings, import_shortcut: bool) -> Result<(),
     load_with_env(&mut current);
 
     let mut next = settings.clone();
-    // The shortcut commands own these fields. A whole-settings save can carry an older snapshot.
-    if !import_shortcut {
-        next.shortcut.clone_from(&stored.shortcut);
-    }
-    next.global_hotkey.clone_from(&stored.global_hotkey);
-    next.global_hotkey_enabled = stored.global_hotkey_enabled;
+    preserve_independent_settings(&stored, &mut next, import_shortcut);
     next.normalize();
     clear_moved_credentials(&current, &mut next);
     for slot in Credential::ALL {
@@ -516,6 +522,33 @@ pub fn save_overlay_position(x: f64, y: f64) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_main_window_saves_and_imports_keep_the_latest_overlay_position() {
+        let stored = AppSettings {
+            overlay_x: Some(-425.5),
+            overlay_y: Some(804.25),
+            shortcut: "Ctrl+Shift+U".into(),
+            global_hotkey: "Alt+Shift+L".into(),
+            global_hotkey_enabled: false,
+            ..Default::default()
+        };
+        for importing in [false, true] {
+            let mut draft = AppSettings {
+                overlay_x: Some(100.0),
+                shortcut: "Ctrl+Alt+L".into(),
+                sound_enabled: false,
+                ..Default::default()
+            };
+            preserve_independent_settings(&stored, &mut draft, importing);
+            assert_eq!(draft.overlay_x, stored.overlay_x);
+            assert_eq!(draft.overlay_y, stored.overlay_y);
+            assert_eq!(draft.shortcut, if importing { "Ctrl+Alt+L" } else { &stored.shortcut });
+            assert_eq!(draft.global_hotkey, stored.global_hotkey);
+            assert!(!draft.global_hotkey_enabled);
+            assert!(!draft.sound_enabled);
+        }
+    }
 
     #[test]
     fn missing_corrupt_and_partial_settings_use_product_defaults() {

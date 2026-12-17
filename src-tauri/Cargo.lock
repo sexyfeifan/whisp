@@ -6521,7 +6521,7 @@ dependencies = [
 
 [[package]]
 name = "whisp"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6533,6 +6533,7 @@ dependencies = [
  "dirs 6.0.0",
  "dotenvy",
  "enigo",
+ "futures-util",
  "hound",
  "keyring",
  "log",

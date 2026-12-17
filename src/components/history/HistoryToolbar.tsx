@@ -16,14 +16,14 @@ interface HistoryToolbarProps {
   handleUploadAudio: () => void;
   uploadingFile: boolean;
   handleBatchExport: (fmt: string) => Promise<void>;
-  setShowClearConfirm: (show: boolean) => void;
+  onClear: () => void;
 }
 
 export function HistoryToolbar({
   selectedIds, hasRecords, m, uiLanguage, selecting, toggleSelecting,
   handleUploadAudio, uploadingFile,
   handleBatchExport,
-  setShowClearConfirm,
+  onClear,
 }: HistoryToolbarProps) {
   const labels = getHistoryLabels(uiLanguage);
   const { toast } = useToast();
@@ -64,7 +64,7 @@ export function HistoryToolbar({
                   ))}
                 </div>
               )}
-              <button type="button" className="history-action history-action-danger" disabled={!hasRecords} onClick={() => { close(); setShowClearConfirm(true); }}>
+              <button type="button" className="history-action history-action-danger" disabled={!hasRecords} onClick={() => { close(); onClear(); }}>
                 <Trash2 size={14} /> {m.clearConfirmTitle}
               </button>
             </>

@@ -99,7 +99,7 @@ Hotkey → Speak → Hotkey again → Paste or copy to clipboard
 - **批量导出 / Batch Export**：支持 TXT/MD/CSV/JSON 多格式批量导出。Batch export to TXT, MD, CSV, JSON.
 - **音频播放 / Audio Playback**：内置音频播放器，支持进度条拖动、播放/暂停控制。Built-in audio player with seek, play/pause.
 - **AI 摘要 / AI Summary**：对转写记录一键生成 AI 摘要。One-click AI summary for any record.
-- **重试转写 / Retry Transcription**：对失败的记录可重新转写（保留原始音频）。Retry failed transcriptions with original audio.
+- **重试转写 / Retry Transcription** · 在历史页用当前设置重试，成功后更新原记录并复制结果。关闭保存音频时，最近一条失败录音仅在内存中保留 5 分钟。重试成功、丢弃、删除记录或退出应用都会清除这份临时录音。Retry in History with the current settings to update the original entry and copy the result. With audio saving off, only the latest failed recording stays in memory for up to five minutes. A successful retry, discard, deletion, or quitting Whisp clears it.
 - **错误信息可复制 / Copyable Errors**：失败记录的错误信息支持一键复制。One-click copy of error messages.
 
 ### 🔄 多设备同步 / Multi-Device Sync
@@ -187,7 +187,7 @@ Download the latest version from [Releases](https://github.com/sexyfeifan/Whisp/
 | 快捷键 / Shortcut | 功能 / Action |
 |---|---|
 | 右 ⌘（macOS）/ 右 Ctrl（Windows）/ Ctrl+Alt+Space（Linux X11） | 开始/停止录音 / Start/stop recording |
-| Esc | 取消当前录音 / Cancel recording |
+| Esc | 取消录音或正在等待的转写 / Cancel recording or pending transcription |
 
 快捷键可在设置中自定义为任意组合键。  
 Hotkeys can be customized to any key combination in Settings.

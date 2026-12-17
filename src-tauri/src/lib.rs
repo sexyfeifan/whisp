@@ -12,6 +12,7 @@ mod plugin;
 mod polish;
 mod postprocess;
 mod recorder;
+mod retry_audio;
 mod settings;
 mod shortcut;
 mod sound;
@@ -19,6 +20,7 @@ mod streaming;
 mod summary;
 mod sync;
 mod transcribe;
+mod transcription_task;
 mod translate;
 mod tray;
 mod whisper;
@@ -32,7 +34,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Emitter, Listener, Manager};
-use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
 const AUTOSTART_ARG: &str = "--from-autostart";
@@ -165,6 +166,7 @@ struct PendingAudio {
 // Own the recording and its overlay through capture, preview, and delivery.
 static SESSION_ACTIVE: AtomicBool = AtomicBool::new(false);
 static CAPTURE_SESSION: Mutex<Option<RecordingSession>> = Mutex::new(None);
+static TRANSCRIPTION: transcription_task::TranscriptionTask = transcription_task::TranscriptionTask::new();
 
 struct RecordingSession {
     recorded_at: i64,
@@ -265,6 +267,8 @@ pub fn run() {
             commands::initialize_enigo,
             commands::validate_api_key,
             commands::retry_transcription,
+            retry_audio::get_retryable_recording,
+            retry_audio::discard_retryable_recording,
             commands::save_overlay_position,
             commands::pause_shortcut,
             commands::resume_shortcut,
@@ -373,6 +377,12 @@ pub fn run() {
                 }
             }
 
+            // Reconcile before the webview asks for the saved preferences and system status.
+            let saved = settings::get_settings();
+            if let Err(error) = commands::toggle_autostart(app.handle().clone(), saved.launch_at_startup) {
+                log::warn!("Could not apply launch at login: {error}");
+            }
+
             // Create main window
             let _main_window = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("/".into()))
                 .title("Whisp")
@@ -381,17 +391,6 @@ pub fn run() {
                 .maximizable(false)
                 .visible(false)
                 .build()?;
-
-            // Apply saved launch-at-startup setting
-            {
-                let saved = settings::get_settings();
-                let autolaunch = app.autolaunch();
-                if saved.launch_at_startup {
-                    let _ = autolaunch.enable();
-                } else {
-                    let _ = autolaunch.disable();
-                }
-            }
 
             // System tray
             let show_i = tauri::menu::MenuItem::with_id(app, "show", "Show Whisp", true, None::<&str>)?;
@@ -518,13 +517,15 @@ pub fn run() {
                     let app = window.app_handle().clone();
                     if app.state::<Arc<AudioRecorder>>().is_recording() {
                         api.prevent_close();
-                        std::thread::spawn(move || cancel_recording(&app));
+                        cancel_recording(&app);
                     } else if PENDING_AUDIO
                         .get()
                         .is_some_and(|pending| pending.lock().unwrap_or_else(|error| error.into_inner()).is_some())
                     {
                         api.prevent_close();
                         std::thread::spawn(move || discard_pending_recording_impl(&app));
+                    } else if TRANSCRIPTION.cancel() {
+                        api.prevent_close();
                     }
                 }
             }
@@ -907,8 +908,6 @@ fn stop_and_transcribe(app_handle: &tauri::AppHandle, expected: Option<&Arc<Mute
     let recorder = app_handle.state::<Arc<AudioRecorder>>();
     let settings = settings::get_settings();
 
-    let _ = app_handle.emit("transcribing", ());
-
     let audio: anyhow::Result<_> = if let Some(audio) = recorder.take_auto_stop_audio() {
         recorder.join_worker_after_auto_stop();
         Ok(audio)
@@ -1015,15 +1014,21 @@ fn show_recording_error(app: &tauri::AppHandle, session: RecordingSession, messa
 }
 
 pub(crate) fn cancel_recording(app_handle: &tauri::AppHandle) {
+    // Claim the session during the key event. A delayed worker must never
+    // cancel a different recording that started after this key was released.
     let Some(session) = take_capture_session(None) else {
+        TRANSCRIPTION.cancel();
         return;
     };
-    session.stop_streaming();
-    shortcut::unregister_escape(app_handle);
-    app_handle.state::<Arc<AudioRecorder>>().cancel();
-    restore_idle_tray(app_handle);
-    let _ = app_handle.emit("recording-cancelled", ());
-    close_recording_after(app_handle, session, Duration::from_secs(1));
+    let app = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        session.stop_streaming();
+        shortcut::unregister_escape(&app);
+        app.state::<Arc<AudioRecorder>>().cancel();
+        restore_idle_tray(&app);
+        let _ = app.emit("recording-cancelled", ());
+        close_recording_after(&app, session, Duration::from_secs(1));
+    });
 }
 
 pub fn close_overlay(app_handle: &tauri::AppHandle) {
@@ -1044,7 +1049,6 @@ pub fn confirm_pending_transcription_impl(app_handle: &tauri::AppHandle) -> Resu
     }
     let pending = guard.take().ok_or("No pending recording to confirm")?;
     drop(guard);
-    let _ = app_handle.emit("transcribing", ());
     transcribe_recording(app_handle, pending, settings);
     Ok(())
 }
@@ -1066,6 +1070,9 @@ fn transcribe_recording(app: &tauri::AppHandle, audio: PendingAudio, settings: s
     let handle = app.clone();
     let http_client = app.state::<reqwest::Client>().inner().clone();
     let history = app.state::<Arc<HistoryManager>>().inner().clone();
+    let registration = TRANSCRIPTION.begin();
+    shortcut::register_escape(app);
+    let _ = app.emit("transcribing", ());
 
     tauri::async_runtime::spawn(async move {
         let PendingAudio {
@@ -1075,19 +1082,7 @@ fn transcribe_recording(app: &tauri::AppHandle, audio: PendingAudio, settings: s
             duration_ms,
             mut session,
         } = audio;
-        let audio_path = if settings.save_audio_files {
-            let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S%.3f");
-            let path = history.audio_dir().join(format!("{timestamp}.wav"));
-            match std::fs::write(&path, &wav_data) {
-                Ok(()) => Some(path.to_string_lossy().into_owned()),
-                Err(error) => {
-                    log::error!("Failed to save audio file: {}", error);
-                    None
-                }
-            }
-        } else {
-            None
-        };
+        let wav_data = Arc::new(wav_data);
         let local = session.local_only || settings.transcription_use_local_model;
         let language = settings.language.as_str();
         let duration_ms = Some(duration_ms);
@@ -1095,7 +1090,7 @@ fn transcribe_recording(app: &tauri::AppHandle, audio: PendingAudio, settings: s
             text: String::new(),
             model: settings.model.clone(),
             duration_ms,
-            audio_path,
+            audio_path: None,
             status: STATUS_SUCCESS.to_string(),
             error_message: None,
             provider: transcribe::provider_name(&settings.api_base_url),
@@ -1108,142 +1103,165 @@ fn transcribe_recording(app: &tauri::AppHandle, audio: PendingAudio, settings: s
             polished_text: None,
             recorded_at: session.recorded_at,
         };
-        let prompt = local_transcription::transcription_prompt(&settings);
-        let mut fallback = false;
-        let mut result = if local {
-            entry.provider = "Local Whisper".to_string();
-            entry.model = "Whisper".to_string();
-            entry.api_base_url.clear();
-            match local_transcription::selected_config(&settings) {
-                Ok(config) => {
-                    entry.model = local_transcription::model_name(&config);
-                    local_transcription::transcribe_audio(recorder::RecordedAudio { samples, sample_rate }, config)
-                        .await
-                        .map(|result| {
-                            entry.language = result.language;
-                            result.text
-                        })
-                }
-                Err(error) => Err(error),
-            }
-        } else if settings.api_key.trim().is_empty() {
-            Err(anyhow::anyhow!(tr(
-                &settings.ui_language,
-                "尚未配置 API Key，请打开设置完成配置。",
-                "Set an API key in Settings to transcribe.",
-                "API キーを設定してから文字起こしを開始してください。",
-                "설정에서 API 키를 입력하세요.",
-            )))
-        } else {
-            transcribe::transcribe_audio(
-                &http_client,
-                &settings.api_key,
-                &settings.api_base_url,
-                &settings.model,
-                &wav_data,
-                (language != "auto").then_some(language),
-                (!prompt.trim().is_empty()).then_some(prompt.as_str()),
-                settings.request_timeout_sec,
-                settings.retry_count,
-            )
-            .await
-        };
-
-        if !local && result.is_err() && !settings.api_key.trim().is_empty() && settings.auto_fallback_to_local {
-            match local_transcription::selected_config(&settings) {
-                Ok(config) => {
-                    let model = local_transcription::model_name(&config);
-                    let _ = handle.emit("transcription-fallback", ());
-                    match local_transcription::transcribe_wav(wav_data, config).await {
-                        Ok(local_result) => {
-                            result = Ok(local_result.text);
-                            fallback = true;
-                            entry.model = model;
-                            entry.provider = "Local Whisper".to_string();
-                            entry.api_base_url.clear();
-                            entry.language = local_result.language;
-                        }
-                        Err(error) => log::warn!("Local Whisper fallback failed: {}", error),
+        let recognition = async {
+            let prompt = local_transcription::transcription_prompt(&settings);
+            let mut fallback = false;
+            let mut result = if local {
+                entry.provider = "Local Whisper".to_string();
+                entry.model = "Whisper".to_string();
+                entry.api_base_url.clear();
+                match local_transcription::selected_config(&settings) {
+                    Ok(config) => {
+                        entry.model = local_transcription::model_name(&config);
+                        local_transcription::transcribe_audio(recorder::RecordedAudio { samples, sample_rate }, config)
+                            .await
+                            .map(|result| {
+                                entry.language = result.language;
+                                result.text
+                            })
                     }
+                    Err(error) => Err(error),
                 }
-                Err(error) => log::warn!("Local Whisper fallback unavailable: {}", error),
-            }
-        }
-
-        let text = match result {
-            Ok(text) => text,
-            Err(error) => {
-                let message = error.to_string();
-                entry.status = STATUS_FAILED.to_string();
-                entry.error_message = Some(message.clone());
-                save_recording_entry(&handle, &history, &entry, settings.audio_retention_limit);
-                let _ = handle.emit("transcription-failed", &message);
-                show_recording_error(&handle, session, message);
-                return;
-            }
-        };
-
-        entry.text = if local {
-            text
-        } else {
-            let (text, plugin_results) = plugin::run_plugin_hook("post-transcription", &text).await;
-            for result in plugin_results {
-                if let Some(error) = result.error {
-                    log::warn!("Plugin {} failed: {}", result.plugin_name, error);
-                    let _ = handle.emit(
-                        "plugin-error",
-                        serde_json::json!({
-                            "plugin": result.plugin_name,
-                            "error": error,
-                        }),
-                    );
-                }
-            }
-            text
-        };
-
-        if !local && !fallback {
-            let seconds = duration_ms.unwrap_or_default() as f64 / 1000.0;
-            entry.asr_duration_sec = Some(seconds);
-            entry.estimated_cost = cost::estimate_asr_cost(&settings.api_base_url, &settings.model, seconds);
-            if settings.ai_polish_enabled && !settings.ai_polish_api_key.is_empty() {
-                match polish::polish_text(
+            } else if settings.api_key.trim().is_empty() {
+                Err(anyhow::anyhow!(tr(
+                    &settings.ui_language,
+                    "尚未配置 API Key，请打开设置完成配置。",
+                    "Set an API key in Settings to transcribe.",
+                    "API キーを設定してから文字起こしを開始してください。",
+                    "설정에서 API 키를 입력하세요.",
+                )))
+            } else {
+                transcribe::transcribe_audio(
                     &http_client,
-                    &settings.ai_polish_api_key,
-                    &settings.ai_polish_api_url,
-                    &settings.ai_polish_model,
-                    &entry.text,
-                    &settings.ai_polish_prompt,
+                    &settings.api_key,
+                    &settings.api_base_url,
+                    &settings.model,
+                    &wav_data,
+                    (language != "auto").then_some(language),
+                    (!prompt.trim().is_empty()).then_some(prompt.as_str()),
                     settings.request_timeout_sec,
+                    settings.retry_count,
                 )
                 .await
-                {
-                    Ok(result) => {
-                        if polish::preserves_vocabulary(&entry.text, &result.text, &settings.vocabulary) {
-                            entry.polished_text = Some(result.text);
-                        } else {
-                            log::warn!("AI polish changed a vocabulary term; using original text");
-                        }
-                        if result.tokens_used > 0 {
-                            entry.polish_tokens = Some(result.tokens_used);
-                        }
-                        if let Some(cost) = cost::estimate_polish_cost(
-                            &settings.ai_polish_api_url,
-                            &settings.ai_polish_model,
-                            result.tokens_used,
-                        ) {
-                            entry.estimated_cost = Some(entry.estimated_cost.unwrap_or_default() + cost);
+            };
+
+            if !local && result.is_err() && !settings.api_key.trim().is_empty() && settings.auto_fallback_to_local {
+                match local_transcription::selected_config(&settings) {
+                    Ok(config) => {
+                        let model = local_transcription::model_name(&config);
+                        let _ = handle.emit("transcription-fallback", ());
+                        match local_transcription::transcribe_wav(wav_data.clone(), config).await {
+                            Ok(local_result) => {
+                                result = Ok(local_result.text);
+                                fallback = true;
+                                entry.model = model;
+                                entry.provider = "Local Whisper".to_string();
+                                entry.api_base_url.clear();
+                                entry.language = local_result.language;
+                            }
+                            Err(error) => log::warn!("Local Whisper fallback failed: {}", error),
                         }
                     }
-                    Err(error) => {
-                        log::warn!("AI polish failed: {}", error);
-                        let _ = handle.emit("polish-error", error.to_string());
+                    Err(error) => log::warn!("Local Whisper fallback unavailable: {}", error),
+                }
+            }
+
+            let text = result?;
+
+            entry.text = if local {
+                text
+            } else {
+                let (text, plugin_results) = plugin::run_plugin_hook("post-transcription", &text).await;
+                for result in plugin_results {
+                    if let Some(error) = result.error {
+                        log::warn!("Plugin {} failed: {}", result.plugin_name, error);
+                        let _ = handle.emit(
+                            "plugin-error",
+                            serde_json::json!({
+                                "plugin": result.plugin_name,
+                                "error": error,
+                            }),
+                        );
+                    }
+                }
+                text
+            };
+
+            if !local && !fallback {
+                let seconds = duration_ms.unwrap_or_default() as f64 / 1000.0;
+                entry.asr_duration_sec = Some(seconds);
+                entry.estimated_cost = cost::estimate_asr_cost(&settings.api_base_url, &settings.model, seconds);
+                if settings.ai_polish_enabled && !settings.ai_polish_api_key.is_empty() {
+                    match polish::polish_text(
+                        &http_client,
+                        &settings.ai_polish_api_key,
+                        &settings.ai_polish_api_url,
+                        &settings.ai_polish_model,
+                        &entry.text,
+                        &settings.ai_polish_prompt,
+                        settings.request_timeout_sec,
+                    )
+                    .await
+                    {
+                        Ok(result) => {
+                            if polish::preserves_vocabulary(&entry.text, &result.text, &settings.vocabulary) {
+                                entry.polished_text = Some(result.text);
+                            } else {
+                                log::warn!("AI polish changed a vocabulary term; using original text");
+                            }
+                            if result.tokens_used > 0 {
+                                entry.polish_tokens = Some(result.tokens_used);
+                            }
+                            if let Some(cost) = cost::estimate_polish_cost(
+                                &settings.ai_polish_api_url,
+                                &settings.ai_polish_model,
+                                result.tokens_used,
+                            ) {
+                                entry.estimated_cost = Some(entry.estimated_cost.unwrap_or_default() + cost);
+                            }
+                        }
+                        Err(error) => {
+                            log::warn!("AI polish failed: {}", error);
+                            let _ = handle.emit("polish-error", error.to_string());
+                        }
                     }
                 }
             }
-        }
 
-        let saved = save_recording_entry(&handle, &history, &entry, settings.audio_retention_limit);
+            Ok::<(), anyhow::Error>(())
+        };
+        let outcome = TRANSCRIPTION.run(registration, recognition).await;
+        shortcut::unregister_escape(&handle);
+        let Some(outcome) = outcome else {
+            restore_idle_tray(&handle);
+            let _ = handle.emit("recording-cancelled", ());
+            close_overlay(&handle);
+            return;
+        };
+
+        // Only the winner of the cancellation race may persist or deliver output.
+        if settings.save_audio_files {
+            let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S%.3f");
+            let path = history.audio_dir().join(format!("{timestamp}.wav"));
+            match std::fs::write(&path, &*wav_data) {
+                Ok(()) => entry.audio_path = Some(path.to_string_lossy().into_owned()),
+                Err(error) => log::error!("Failed to save audio file: {}", error),
+            }
+        }
+        if let Err(error) = outcome {
+            let message = error.to_string();
+            entry.status = STATUS_FAILED.to_string();
+            entry.error_message = Some(message.clone());
+            if let Some(id) = save_recording_entry(&handle, &history, &entry, settings.audio_retention_limit) {
+                if entry.audio_path.is_none() {
+                    retry_audio::remember(&handle, id, wav_data);
+                }
+            }
+            let _ = handle.emit("transcription-failed", &message);
+            show_recording_error(&handle, session, message);
+            return;
+        }
+        let saved = save_recording_entry(&handle, &history, &entry, settings.audio_retention_limit).is_some();
         let output = entry.polished_text.unwrap_or(entry.text);
         let delivery = deliver_transcription(&handle, session.paste_target.take(), output, &settings).await;
         restore_idle_tray(&handle);
@@ -1282,18 +1300,18 @@ fn save_recording_entry(
     history: &HistoryManager,
     entry: &NewHistoryEntry,
     audio_retention_limit: usize,
-) -> bool {
+) -> Option<i64> {
     match history.add_entry(entry) {
         Ok(entry) => {
             if entry.audio_path.is_some() {
                 let _ = history.cleanup_old_audio(audio_retention_limit);
             }
             let _ = app.emit("history-updated", entry.id);
-            true
+            Some(entry.id)
         }
         Err(error) => {
             log::error!("Failed to save transcription: {}", error);
-            false
+            None
         }
     }
 }

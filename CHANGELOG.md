@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.0.4 (2026-12-18)
+
+- Cancel a pending transcription with Escape before it saves or pastes a result. WAV request timeouts now use the actual audio duration.
+- Retry the most recent unsaved failed recording from History for five minutes. Temporary audio stays in memory and can be discarded early.
+- Confirm history deletions and show when associated recordings will be removed.
+- Report settings and launch-at-login errors, allow retrying a save, and preserve the overlay position across settings changes.
+- Offer another update check and a direct link to official downloads when the update service is unavailable.
+
+
 ## v0.0.3 (2026-12-13)
 
 - Fixed recording shortcut capture in Settings and first-run setup, including distinct Command, Control, and Windows keys.

@@ -475,7 +475,7 @@ impl HistoryManager {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let replace_usage = usage.is_some();
         let usage = usage.unwrap_or_default();
-        conn.execute(
+        let updated = conn.execute(
             "UPDATE transcriptions
              SET text = ?1,
                  model = ?2,
@@ -505,6 +505,7 @@ impl HistoryManager {
                 id
             ],
         )?;
+        anyhow::ensure!(updated == 1, "The history entry was removed during transcription");
         Ok(())
     }
 
@@ -2092,6 +2093,24 @@ mod tests {
         assert_eq!(updated.provider, "Groq");
         assert_eq!(updated.estimated_cost, Some(0.0));
         assert_eq!(updated.polish_tokens, None);
+    }
+
+    #[test]
+    fn retry_cannot_claim_success_after_deletion() {
+        let (hm, _tmp) = create_test_history();
+        let result = hm.update_entry(
+            42,
+            "late result",
+            "Whisper",
+            STATUS_SUCCESS,
+            None,
+            "Local Whisper",
+            "",
+            "en",
+            None,
+            None,
+        );
+        assert!(result.is_err());
     }
 
     /// Regression test for FTS5 column-count mismatch (bug #1).

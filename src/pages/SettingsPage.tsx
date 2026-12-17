@@ -13,6 +13,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { Sidebar } from "../components/Sidebar";
+import { SettingsSaveError } from "../components/SettingsSaveError";
 import type { AppState } from "../hooks/useApp";
 import type { SettingsTab } from "../lib/constants";
 import { viewVariants } from "../lib/constants";
@@ -64,11 +65,12 @@ export function SettingsPage(app: AppState) {
   const visibleTabs = tabItems.filter((tab) => tab.group === settingsGroup);
 
   const selectGroup = (group: "common" | "advanced") => {
+    void flushAutoSave();
     setSettingsGroup(group);
     setSettingsTab(group === "common" ? "app" : "behavior");
   };
 
-  const embeddedApp = { ...app, embedded: true };
+  const embeddedApp = { ...app, embedded: true, settingsFeedback: app.settingsFeedback?.retry !== undefined ? null : app.settingsFeedback };
 
   const renderContent = () => {
     switch (settingsTab) {
@@ -88,7 +90,7 @@ export function SettingsPage(app: AppState) {
   };
 
   return (
-    <div className="flex h-screen" style={{ background: "hsl(var(--background))" }}>
+    <fieldset disabled={app.importingSettings} aria-busy={app.importingSettings} className="flex h-screen min-w-0" style={{ background: "hsl(var(--background))" }}>
       <Sidebar
         view={view}
         navItems={navItems}
@@ -138,7 +140,10 @@ export function SettingsPage(app: AppState) {
               {visibleTabs.map((tab) => (
                 <button
                   key={tab.id}
-                  onClick={() => setSettingsTab(tab.id)}
+                  onClick={() => {
+                    void flushAutoSave();
+                    setSettingsTab(tab.id);
+                  }}
                   className={`relative flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium rounded-lg transition-colors duration-200 z-10 ${
                     settingsTab === tab.id
                       ? "text-[hsl(var(--primary))]"
@@ -167,7 +172,7 @@ export function SettingsPage(app: AppState) {
             {/* Diagnostics and About remain available without joining the settings hierarchy. */}
             <div className="ml-auto flex items-center gap-1">
               <button
-                onClick={() => setView("diagnostics")}
+                onClick={async () => { if (await flushAutoSave()) setView("diagnostics"); }}
                 className="flex items-center gap-1 px-2 py-1.5 text-[11px] rounded transition-colors hover:bg-[hsl(var(--surface))]"
                 style={{ color: "hsl(var(--stone))" }}
               >
@@ -175,7 +180,7 @@ export function SettingsPage(app: AppState) {
                 {m.diagnostics}
               </button>
               <button
-                onClick={() => setView("about")}
+                onClick={async () => { if (await flushAutoSave()) setView("about"); }}
                 className="flex items-center gap-1 px-2 py-1.5 text-[11px] rounded transition-colors hover:bg-[hsl(var(--surface))]"
                 style={{ color: "hsl(var(--stone))" }}
               >
@@ -185,6 +190,7 @@ export function SettingsPage(app: AppState) {
             </div>
           </div>
         </div>
+        <SettingsSaveError {...app} />
         {/* Content */}
         <motion.div
           key={`settings-${settingsTab}`}
@@ -198,6 +204,6 @@ export function SettingsPage(app: AppState) {
           {renderContent()}
         </motion.div>
       </div>
-    </div>
+    </fieldset>
   );
 }

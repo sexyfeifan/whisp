@@ -1,14 +1,13 @@
 import { useState, useRef, useEffect, useCallback } from "react";
-import { Search, Check, Tag, AlertCircle, ArrowLeft } from "lucide-react";
+import { Search, Check, Tag, AlertCircle, ArrowLeft, Loader2 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { useToast } from "../components/ui/toast-context";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/dialog";
-import { HistoryToolbar, HistoryReader, HistorySummaryModal, HistoryUploadDialog } from "../components/history";
-import type { SummaryModalState } from "../components/history";
-import type { UploadConfirmState } from "../components/history";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "../components/ui/dialog";
+import { HistoryToolbar, HistoryReader, HistorySummaryModal, HistoryUploadDialog, HistoryDeleteDialog, useRetryableRecording } from "../components/history";
+import type { HistoryDeleteTarget, SummaryModalState, UploadConfirmState } from "../components/history";
 import { getHistoryLabels } from "../components/history/labels";
 import type { AppState } from "../hooks/useApp";
 import type { HistoryEntry } from "../types";
@@ -60,7 +59,8 @@ export function HistoryPage(app: AppState) {
   } = app;
 
   const [summaryModal, setSummaryModal] = useState<SummaryModalState | null>(null);
-  const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<HistoryDeleteTarget | null>(null);
+  const { retryableId, refresh: refreshRetryableRecording } = useRetryableRecording();
   const [uploadConfirm, setUploadConfirm] = useState<UploadConfirmState | null>(null);
   const [uploadStatus, setUploadStatus] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [showPolished, setShowPolished] = useState<Record<number, boolean>>({});
@@ -87,7 +87,22 @@ export function HistoryPage(app: AppState) {
     if (readerRef.current) readerRef.current.scrollTop = 0;
   }, [activeId]);
 
+  useEffect(() => {
+    setDeleteTarget((target) => target?.kind === "discard" && target.id !== retryableId ? null : target);
+  }, [retryableId]);
+
   const handleUploadAudio = () => { fileInputRef.current?.click(); };
+
+  const confirmDeletion = async (target: HistoryDeleteTarget) => {
+    switch (target.kind) {
+      case "entry": return deleteEntry(target.id);
+      case "selected": return deleteSelected(target.ids);
+      case "clear": return clearHistory();
+      case "discard":
+        await invoke<void>("discard_retryable_recording", { id: target.id });
+        return refreshRetryableRecording();
+    }
+  };
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -243,8 +258,24 @@ export function HistoryPage(app: AppState) {
         onChange={handleFileSelected}
       />
 
-      {(uploadStatus || errorMsg || polishErrorMsg || settingsFeedback) && (
+      {(retryableId !== null || uploadStatus || errorMsg || polishErrorMsg || settingsFeedback) && (
         <div className="history-feedback">
+          {retryableId !== null && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="flex-1 basis-56" role="status">{m.temporaryRetryHint}</p>
+              <div className="flex items-center gap-1">
+                <Button type="button" size="sm" variant="secondary" className="gap-1.5"
+                  disabled={retrying !== null} onClick={() => void retryEntry(retryableId).finally(refreshRetryableRecording)}>
+                  {retrying === retryableId && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
+                  {m.retry}
+                </Button>
+                <Button type="button" size="sm" variant="ghost" disabled={retrying === retryableId}
+                  onClick={() => setDeleteTarget({ kind: "discard", id: retryableId })}>
+                  {m.discardRecording}
+                </Button>
+              </div>
+            </div>
+          )}
           {uploadStatus && <p data-tone={uploadStatus.type} role={uploadStatus.type === "error" ? "alert" : "status"}>{uploadStatus.message}</p>}
           {errorMsg && <p data-tone="error" role="alert"><AlertCircle size={14} aria-hidden="true" />{errorMsg}</p>}
           {polishErrorMsg && <p data-tone="warning" role="alert"><AlertCircle size={14} aria-hidden="true" />{polishErrorMsg}</p>}
@@ -273,7 +304,7 @@ export function HistoryPage(app: AppState) {
               handleUploadAudio={handleUploadAudio}
               uploadingFile={uploadingFile}
               handleBatchExport={handleBatchExport}
-              setShowClearConfirm={setShowClearConfirm}
+              onClear={() => setDeleteTarget({ kind: "clear" })}
             />
             <div className="history-search">
               <Search size={15} aria-hidden="true" />
@@ -309,7 +340,8 @@ export function HistoryPage(app: AppState) {
               )}
             </div>
             {selectedIds.size > 0 && (
-              <Button type="button" variant="secondary" size="sm" onClick={() => void deleteSelected()}>
+              <Button type="button" variant="secondary" size="sm"
+                onClick={() => setDeleteTarget({ kind: "selected", ids: Array.from(selectedIds) })}>
                 {m.deleteSelected} ({selectedIds.size})
               </Button>
             )}
@@ -418,7 +450,8 @@ export function HistoryPage(app: AppState) {
               handleSummary={handleSummary}
               retrying={retrying}
               retryEntry={retryEntry}
-              deleteEntry={deleteEntry}
+              onDelete={() => setDeleteTarget({ kind: "entry", id: activeEntry.id })}
+              temporaryAudio={activeEntry.id === retryableId}
               copyText={copyText}
               audioOpen={openAudioId === activeEntry.id}
               setAudioOpen={(open) => setOpenAudioId(open ? activeEntry.id : null)}
@@ -449,22 +482,10 @@ export function HistoryPage(app: AppState) {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={showClearConfirm} onOpenChange={setShowClearConfirm}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{m.clearConfirmTitle ?? "Clear All History?"}</DialogTitle>
-            <DialogDescription>{m.clearConfirmDesc ?? "This will permanently delete all transcription records. This action cannot be undone."}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="ghost" size="sm" onClick={() => setShowClearConfirm(false)}>
-              {m.cancel ?? "Cancel"}
-            </Button>
-            <Button variant="danger" size="sm" onClick={async () => { await clearHistory(); setShowClearConfirm(false); }}>
-              {m.clearConfirm ?? "Confirm Clear"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {deleteTarget && (
+        <HistoryDeleteDialog target={deleteTarget} m={m}
+          onConfirm={() => confirmDeletion(deleteTarget)} onClose={() => setDeleteTarget(null)} />
+      )}
 
       <HistoryUploadDialog
         uploadConfirm={uploadConfirm}

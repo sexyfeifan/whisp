@@ -25,7 +25,8 @@ interface HistoryReaderProps {
   handleSummary: (entryId: number, text: string) => Promise<void>;
   retrying: number | null;
   retryEntry: (id: number) => Promise<void>;
-  deleteEntry: (id: number) => Promise<void>;
+  onDelete: () => void;
+  temporaryAudio: boolean;
   copyText: (text: string, id: number) => Promise<void>;
   audioOpen: boolean;
   setAudioOpen: (open: boolean) => void;
@@ -55,7 +56,7 @@ function playbackBoundary(text: string, progress: number): number {
 export function HistoryReader({
   entry, title, copied, showPolished, setShowPolished, tags,
   handleAddTag, handleRemoveTag, handleExport, handleSummary,
-  retrying, retryEntry, deleteEntry, copyText, audioOpen, setAudioOpen, m, uiLanguage, onAddVocabulary,
+  retrying, retryEntry, onDelete, temporaryAudio, copyText, audioOpen, setAudioOpen, m, uiLanguage, onAddVocabulary,
 }: HistoryReaderProps) {
   const labels = getHistoryLabels(uiLanguage);
   const failed = entry.status === "failed";
@@ -157,7 +158,7 @@ export function HistoryReader({
                     {retrying === entry.id ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />} {m.retry}
                   </button>
                 )}
-                <button type="button" className="history-action history-action-danger" onClick={() => { close(); void deleteEntry(entry.id); }}>
+                <button type="button" className="history-action history-action-danger" onClick={() => { close(); onDelete(); }}>
                   <Trash2 size={14} aria-hidden="true" /> {m.delete}
                 </button>
               </>
@@ -219,7 +220,7 @@ export function HistoryReader({
           <div><dt>{m.model}</dt><dd>{entry.model || "—"}</dd></div>
           <div><dt>{m.providerLabel}</dt><dd>{entry.provider || "—"}</dd></div>
           <div><dt>{m.language}</dt><dd>{displaySpeechLanguage(entry.language, uiLanguage)}</dd></div>
-          <div><dt>{labels.audio}</dt><dd>{entry.audio_path ? m.audioSavedLabel : m.noAudio}</dd></div>
+          <div><dt>{labels.audio}</dt><dd>{entry.audio_path ? m.audioSavedLabel : temporaryAudio ? m.temporaryAudio : m.noAudio}</dd></div>
           {!!entry.estimated_cost && entry.estimated_cost > 0 && (
             <div>
               <dt>{labels.estimatedCost}</dt>

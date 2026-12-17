@@ -3,15 +3,21 @@ import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { check as checkUpdaterUpdate, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
+import type { DownloadEvent, Update } from "@tauri-apps/plugin-updater";
 import type { AppSettings, HistoryEntry, LogEntry } from "../types";
 import { messages } from "../i18n";
 import { useToast } from "../components/ui/toast-context";
 import type { View, StatusFilter, UiLanguage } from "../lib/constants";
 import { isMac } from "../lib/constants";
-import { releaseInfo, type UpdateInfo } from "../lib/update";
-import { mergeSettings } from "../lib/settings";
+import { checkRelease, type UpdateInfo } from "../lib/update";
+import { SettingsWriter } from "../lib/settingsWriter";
 import { History, Settings, BarChart3 } from "lucide-react";
+
+type SettingsFeedback = {
+  tone: "success" | "error";
+  message: string;
+  retry?: Partial<AppSettings> | null;
+};
 
 export interface AppState {
   view: View;
@@ -38,15 +44,17 @@ export interface AppState {
   tagFilter: string | null;
   setTagFilter: React.Dispatch<React.SetStateAction<string | null>>;
   savingSettings: boolean;
-  settingsFeedback: { tone: "success" | "error"; message: string } | null;
-  setSettingsFeedback: React.Dispatch<React.SetStateAction<{ tone: "success" | "error"; message: string } | null>>;
+  settingsFeedback: SettingsFeedback | null;
+  setSettingsFeedback: React.Dispatch<React.SetStateAction<SettingsFeedback | null>>;
+  startupWarning: string | null;
+  retryStartup: () => Promise<void>;
   appVersion: string;
   selectedIds: Set<number>;
   setSelectedIds: React.Dispatch<React.SetStateAction<Set<number>>>;
   hasMore: boolean;
   historyLoadState: "loading" | "loadingMore" | "ready" | "error";
   shortcutConflictMsg: string | null;
-  updateStatus: "idle" | "checking" | "available" | "latest" | "error";
+  updateStatus: "idle" | "checking" | "available" | "latest" | "error" | "install-error";
   downloading: boolean;
   downloadMsg: string | null;
   updateInfo: UpdateInfo | null;
@@ -84,13 +92,14 @@ export interface AppState {
   loadLogs: () => Promise<void>;
   clearLogs: () => Promise<void>;
   copyAllLogs: () => Promise<void>;
-  flushAutoSave: () => void;
+  flushAutoSave: () => Promise<boolean>;
   deleteEntry: (id: number) => Promise<void>;
-  deleteSelected: () => Promise<void>;
+  deleteSelected: (ids: number[]) => Promise<void>;
   clearHistory: () => Promise<void>;
   retryEntry: (id: number) => Promise<void>;
   loadHistory: (reset?: boolean) => Promise<void>;
-  loadSettings: () => Promise<void>;
+  importingSettings: boolean;
+  importSettings: (json: string) => Promise<void>;
   startRecording: () => Promise<void>;
   handleEnableMicrophone: () => Promise<void>;
   handleEnableAccessibility: () => Promise<void>;
@@ -118,9 +127,25 @@ export function useApp(): AppState {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
-  const [settingsFeedback, setSettingsFeedback] = useState<{ tone: "success" | "error"; message: string } | null>(null);
+  const [importingSettings, setImportingSettings] = useState(false);
+  const [settingsFeedback, setSettingsFeedback] = useState<SettingsFeedback | null>(null);
+  const [startupWarning, setStartupWarning] = useState<string | null>(null);
   const { toast } = useToast();
-  const clearTimerRef = useRef<number | null>(null);
+  const settingsRequest = useRef(0);
+  const [writer] = useState(() => new SettingsWriter({
+    write: (draft) => invoke("save_settings", { settings: draft }),
+    publish: setSettings,
+    saving: (active) => {
+      setSavingSettings(active);
+      if (active) setSettingsFeedback(null);
+    },
+    failed: (error, draft, patch) => {
+      const labels = messages[draft.ui_language] ?? messages["zh-CN"];
+      const message = `${labels.settingsSaveFailed} ${String(error)}`;
+      setSettingsFeedback({ tone: "error", message, retry: patch ?? null });
+      toast({ message, variant: "error" });
+    },
+  }));
   const copyTimerRef = useRef<number>();
   const [appVersion, setAppVersion] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -129,18 +154,18 @@ export function useApp(): AppState {
   const [stats, setStats] = useState({ total: 0, success: 0, failed: 0, audioSaved: 0, totalCost: 0, totalTokens: 0 });
   const [todayCount, setTodayCount] = useState(0);
   const [shortcutConflictMsg, setShortcutConflictMsg] = useState<string | null>(null);
-  const autoSaveTimerRef = useRef<number>(0);
   const historyOffsetRef = useRef(0);
   const historyRequestRef = useRef(0);
   const historyLoadingRef = useRef(false);
   const historyFiltersRef = useRef({ query: "", status: null as string | null, tag: null as string | null });
-  const [updateStatus, setUpdateStatus] = useState<"idle" | "checking" | "available" | "latest" | "error">("idle");
+  const [updateStatus, setUpdateStatus] = useState<AppState["updateStatus"]>("idle");
   const [downloading, setDownloading] = useState(false);
   const [downloadMsg, setDownloadMsg] = useState<string | null>(null);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const pendingUpdateRef = useRef<Update | null>(null);
   const updateAction = useRef<"checking" | "installing" | null>(null);
+  const startupUpdateTimer = useRef<number>();
   const [polishErrorMsg, setPolishErrorMsg] = useState<string | null>(null);
   const [playingAudioId, setPlayingAudioId] = useState<number | null>(null);
   const [audioUrls, setAudioUrls] = useState<Record<number, string>>({});
@@ -169,44 +194,30 @@ export function useApp(): AppState {
 
   const checkForUpdates = useCallback(async () => {
     if (updateAction.current) return;
+    window.clearTimeout(startupUpdateTimer.current);
     updateAction.current = "checking";
     setUpdateStatus("checking");
+    setUpdateInfo(null);
     setDownloadMsg(null);
     try {
       if (pendingUpdateRef.current) {
         await pendingUpdateRef.current.close().catch(() => undefined);
         pendingUpdateRef.current = null;
       }
-      const update = await checkUpdaterUpdate();
-      if (update) {
-        pendingUpdateRef.current = update;
-        setUpdateStatus("available");
-        setUpdateInfo(releaseInfo(update.version, update.body ?? "", update.date ?? "", true));
-      } else {
-        setUpdateInfo(null);
-        setUpdateStatus("latest");
-      }
+      const release = await checkRelease();
+      pendingUpdateRef.current = release?.update ?? null;
+      setUpdateInfo(release?.info ?? null);
+      setUpdateStatus(release ? "available" : "latest");
     } catch (error) {
-      console.warn(`Updater check failed: ${error}, falling back to GitHub API`);
-      try {
-        const result = await invoke<{
-          has_update: boolean; latest_version: string;
-          release_notes: string; published_at: string; error: string;
-        }>("check_for_updates");
-        if (result.error) { setUpdateStatus("error"); return; }
-        if (result.has_update) {
-          pendingUpdateRef.current = null;
-          setUpdateStatus("available");
-          setUpdateInfo(releaseInfo(result.latest_version, result.release_notes, result.published_at, false));
-        } else { setUpdateInfo(null); setUpdateStatus("latest"); }
-      } catch { setUpdateStatus("error"); }
+      console.warn("GitHub release check failed", error);
+      setUpdateStatus("error");
     } finally {
       updateAction.current = null;
     }
   }, []);
 
   useEffect(() => {
-    if (updateStatus !== "latest" && updateStatus !== "error") return;
+    if (updateStatus !== "latest") return;
     const timeout = window.setTimeout(() => setUpdateStatus("idle"), 3000);
     return () => window.clearTimeout(timeout);
   }, [updateStatus]);
@@ -222,6 +233,7 @@ export function useApp(): AppState {
     const update = pendingUpdateRef.current;
     if (!update || updateAction.current) return;
     updateAction.current = "installing";
+    setUpdateStatus("available");
     setDownloading(true);
     setDownloadMsg(m.downloadingFile);
     try {
@@ -245,7 +257,9 @@ export function useApp(): AppState {
       setUpdateInfo((info) => info && { ...info, installInApp: false });
       setDownloadMsg(m.updateInstalledRestart);
     } catch (error) {
-      setDownloadMsg(m.downloadFailed + ": " + error);
+      console.warn("Update download or installation failed", error);
+      setDownloadMsg(null);
+      setUpdateStatus("install-error");
     } finally {
       updateAction.current = null;
       setDownloading(false);
@@ -260,8 +274,8 @@ export function useApp(): AppState {
   useEffect(() => { getVersion().then(setAppVersion); }, []);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => { checkForUpdates(); }, 3000);
-    return () => window.clearTimeout(timer);
+    startupUpdateTimer.current = window.setTimeout(() => { void checkForUpdates(); }, 3000);
+    return () => window.clearTimeout(startupUpdateTimer.current);
   }, [checkForUpdates]);
 
   const loadHistory = useCallback(async (reset = true) => {
@@ -316,14 +330,36 @@ export function useApp(): AppState {
   }, [historyQuery, statusFilter, tagFilter, loadHistory]);
 
   const loadSettings = useCallback(async () => {
+    const request = ++settingsRequest.current;
     try {
-      const nextSettings = await invoke<AppSettings>("get_settings");
-      setSettings(nextSettings);
+      const { startup_warning, ...nextSettings } = await invoke<AppSettings & { startup_warning?: string }>("get_settings");
+      if (request !== settingsRequest.current) return;
+      writer.load(nextSettings);
+      setStartupWarning(startup_warning ?? null);
+      if (startup_warning) {
+        const labels = messages[nextSettings.ui_language] ?? messages["zh-CN"];
+        toast({ message: `${labels.launchAtStartup} · ${startup_warning}`, variant: "error" });
+      }
       if (!nextSettings.api_key && !nextSettings.transcription_use_local_model) { setView("onboarding"); }
     } catch (error) {
       console.error("Failed to load settings:", error);
+      throw error;
     }
-  }, [setView]);
+  }, [setView, toast, writer]);
+
+  const importSettings = useCallback(async (json: string) => {
+    setImportingSettings(true);
+    try {
+      if (!await writer.flush()) return;
+      const message = await invoke<string>("import_settings_json", { json });
+      await loadSettings();
+      setSettingsFeedback({ tone: "success", message });
+    } catch (error) {
+      setSettingsFeedback({ tone: "error", message: String(error) });
+    } finally {
+      setImportingSettings(false);
+    }
+  }, [writer, loadSettings]);
 
   const checkPermissions = useCallback(async () => {
     const [microphone, accessibility] = await Promise.all([
@@ -346,7 +382,7 @@ export function useApp(): AppState {
 
   useEffect(() => {
     try {
-      void loadSettings();
+      void loadSettings().catch((error) => toast({ message: String(error), variant: "error" }));
       void checkPermissions();
       void invoke<boolean>("global_shortcuts_supported").then(setGlobalShortcutsSupported).catch(console.error);
     } catch (error) {
@@ -371,10 +407,9 @@ export function useApp(): AppState {
       unlistenShortcutConflict.then((dispose) => dispose());
       unlistenPolishError.then((dispose) => dispose());
     };
-  }, [checkPermissions, loadHistory, loadSettings]);
+  }, [checkPermissions, loadHistory, loadSettings, toast]);
 
   useEffect(() => () => {
-    if (clearTimerRef.current) window.clearTimeout(clearTimerRef.current);
     window.clearTimeout(copyTimerRef.current);
   }, []);
 
@@ -415,46 +450,56 @@ export function useApp(): AppState {
   }, [toast]);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
-    setSettings((current) => {
-      if (!current) return current;
-      const next = mergeSettings(current, patch);
-      if ("api_key" in patch || "api_base_url" in patch || "model" in patch) {
-        setApiKeyStatus("untested"); setApiKeyError(null);
-      }
-      return next;
-    });
-    window.clearTimeout(autoSaveTimerRef.current);
-    autoSaveTimerRef.current = window.setTimeout(() => {
-      setSettings((current) => {
-        if (current) { invoke("save_settings", { settings: current }).catch(() => {}); }
-        return current;
-      });
-    }, 800);
-  }, []);
+    if ("api_key" in patch || "api_base_url" in patch || "model" in patch) {
+      setApiKeyStatus("untested");
+      setApiKeyError(null);
+    }
+    setSettingsFeedback(null);
+    writer.edit(patch);
+  }, [writer]);
 
   const setRecordingShortcut = useCallback(async (shortcut: string) => {
     setShortcutConflictMsg(null);
     await invoke("set_recording_shortcut", { shortcut });
-    setSettings((current) => current ? { ...current, shortcut } : current);
-  }, []);
+    writer.shortcutSaved(shortcut);
+  }, [writer]);
 
   const persistSettings = useCallback(async (patch?: Partial<AppSettings>, successMessage = m.settingsSaved) => {
-    if (!settings) return false;
-    window.clearTimeout(autoSaveTimerRef.current);
-    setSavingSettings(true); setSettingsFeedback(null);
+    if (!await writer.flush(patch)) return false;
+    if (patch?.launch_at_startup !== undefined) setStartupWarning(null);
+    setSettingsFeedback({ tone: "success", message: successMessage });
+    toast({ message: successMessage, variant: "success" });
+    return true;
+  }, [writer, m, toast]);
+
+  const retryStartup = useCallback(async () => {
+    if (!settings || !await writer.flush()) return;
     try {
-      await invoke("save_settings", { settings: patch ? mergeSettings(settings, patch) : settings });
-      if (patch) setSettings((current) => current ? mergeSettings(current, patch) : current);
-      setSettingsFeedback({ tone: "success", message: successMessage });
-      toast({ message: successMessage, variant: "success" });
-      window.setTimeout(() => setSettingsFeedback(null), 2200);
-      return true;
+      await invoke("toggle_autostart", { enabled: settings.launch_at_startup });
+      setStartupWarning(null);
     } catch (error) {
-      setSettingsFeedback({ tone: "error", message: String(error) });
-      toast({ message: String(error), variant: "error" });
-      return false;
-    } finally { setSavingSettings(false); }
- }, [settings, m, toast]);
+      setStartupWarning(String(error));
+    }
+  }, [settings, writer]);
+
+  useEffect(() => {
+    if (settingsFeedback?.tone !== "success") return;
+    const timer = window.setTimeout(() => {
+      setSettingsFeedback((current) => current === settingsFeedback ? null : current);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [settingsFeedback]);
+
+  const flushAutoSave = useCallback(() => writer.flush(), [writer]);
+
+  useEffect(() => {
+    const flush = () => { void writer.flush(); };
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, [writer]);
 
   const testApiKey = useCallback(async (apiKey: string, apiBaseUrl: string, model: string) => {
     if (!apiKey || !apiBaseUrl) return;
@@ -612,14 +657,6 @@ export function useApp(): AppState {
     await writeText(text);
   }, [logs]);
 
-  const flushAutoSave = useCallback(() => {
-    window.clearTimeout(autoSaveTimerRef.current);
-    setSettings((current) => {
-      if (current) { invoke("save_settings", { settings: current }).catch(() => {}); }
-      return current;
-    });
-  }, []);
-
   useEffect(() => {
     if (view === "diagnostics") {
       loadLogs();
@@ -635,9 +672,8 @@ export function useApp(): AppState {
   }, [logs, logsAutoScroll]);
 
   const deleteEntry = useCallback(async (id: number) => {
-    // Stop playback if deleting the currently-playing entry
-    if (playingAudioId === id) stopAudio();
     await invoke("delete_history_entry", { id });
+    if (playingAudioId === id) stopAudio();
     setHistory((items) => items.filter((item) => item.id !== id));
     setAudioUrls((prev) => {
       const next = { ...prev };
@@ -648,13 +684,12 @@ export function useApp(): AppState {
     await loadHistory(true);
   }, [playingAudioId, stopAudio, loadHistory]);
 
-  const deleteSelected = useCallback(async () => {
-    if (selectedIds.size === 0) return;
-    const ids = Array.from(selectedIds);
-    // Stop playback if any selected entry is currently playing
-    if (playingAudioId !== null && selectedIds.has(playingAudioId)) stopAudio();
+  const deleteSelected = useCallback(async (ids: number[]) => {
+    if (ids.length === 0) return;
     await invoke("delete_history_entries", { ids });
-    setHistory((items) => items.filter((item) => !selectedIds.has(item.id)));
+    const deleted = new Set(ids);
+    if (playingAudioId !== null && deleted.has(playingAudioId)) stopAudio();
+    setHistory((items) => items.filter((item) => !deleted.has(item.id)));
     setAudioUrls((prev) => {
       const next = { ...prev };
       for (const id of ids) delete next[id];
@@ -662,32 +697,24 @@ export function useApp(): AppState {
     });
     setSelectedIds(new Set());
     await loadHistory(true);
-  }, [selectedIds, playingAudioId, stopAudio, loadHistory]);
+  }, [playingAudioId, stopAudio, loadHistory]);
 
   const clearHistory = useCallback(async () => {
-    if (stats.total === 0) {
-      setSettingsFeedback({ tone: "error", message: m.clearEmpty });
-      toast({ message: m.clearEmpty, variant: "error" });
-      window.setTimeout(() => setSettingsFeedback(null), 2200); return;
-    }
-    if (clearTimerRef.current) { window.clearTimeout(clearTimerRef.current); clearTimerRef.current = null; }
-    try {
-      await invoke("clear_history");
-      stopAudio();
-      setAudioUrls({});
-      await loadHistory();
-      setSettingsFeedback({ tone: "success", message: m.clearSuccess });
-      toast({ message: m.clearSuccess, variant: "success" });
-      window.setTimeout(() => setSettingsFeedback(null), 2200);
-    } catch (error) { setErrorMsg(`${m.clearFailed} ${String(error)}`); }
-  }, [stats.total, stopAudio, loadHistory, m, toast]);
+    await invoke("clear_history");
+    stopAudio();
+    setAudioUrls({});
+    setHistory([]);
+    setSelectedIds(new Set());
+    await loadHistory();
+    toast({ message: m.clearSuccess, variant: "success" });
+  }, [stopAudio, loadHistory, m, toast]);
 
   const retryEntry = useCallback(async (id: number) => {
     setRetrying(id);
     try { await invoke("retry_transcription", { id }); await loadHistory(); }
-    catch (error) { setErrorMsg(String(error)); }
+    catch (error) { toast({ variant: "error", message: `${m.transcriptionFailed} · ${String(error)}` }); }
     finally { setRetrying(null); }
-  }, [loadHistory]);
+  }, [loadHistory, m, toast]);
 
   const hasApiConfig = settings ? Boolean(settings.api_key.trim() && settings.api_base_url.trim()) : false;
   const canProceed = hasApiConfig && microphoneOk && (isMac ? accessibilityOk : true);
@@ -702,7 +729,7 @@ export function useApp(): AppState {
     view, setView, history, settings, expandedId, setExpandedId, copied, setCopied,
     retrying, microphoneOk, accessibilityOk, globalShortcutsSupported, errorMsg, apiKeyStatus, apiKeyError,
     showModelGuide, setShowModelGuide, searchQuery, setSearchQuery, statusFilter,
-    setStatusFilter, tagFilter, setTagFilter, savingSettings, settingsFeedback, setSettingsFeedback,
+    setStatusFilter, tagFilter, setTagFilter, savingSettings, settingsFeedback, setSettingsFeedback, startupWarning, retryStartup,
     appVersion, selectedIds, setSelectedIds, hasMore, historyLoadState,
     shortcutConflictMsg, updateStatus, downloading, downloadMsg, updateInfo,
     polishErrorMsg, uploadingFile, transcribeFile, playingAudioId, audioUrls,
@@ -712,7 +739,7 @@ export function useApp(): AppState {
     uiLanguage, m, stats, todayCount, hasApiConfig, canProceed,
     navItems, updateSettings, setRecordingShortcut, persistSettings, testApiKey,
     copyText, playAudio, loadLogs, clearLogs, copyAllLogs, flushAutoSave,
-    deleteEntry, deleteSelected, clearHistory, retryEntry, loadHistory, loadSettings,
+    deleteEntry, deleteSelected, clearHistory, retryEntry, loadHistory, importingSettings, importSettings,
     startRecording,
     handleEnableMicrophone, handleEnableAccessibility, checkForUpdates, downloadAndInstall,
   };

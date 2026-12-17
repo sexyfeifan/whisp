@@ -29,7 +29,7 @@ export function Sidebar({
   navItems: NavItem[];
   darkMode: boolean;
   setDarkMode: (value: boolean | ((prev: boolean) => boolean)) => void;
-  flushAutoSave: () => void;
+  flushAutoSave: () => Promise<boolean>;
   setView: (view: View) => void;
   m: Record<string, string>;
   collapsed?: boolean;
@@ -176,9 +176,8 @@ export function Sidebar({
               key={item.id}
               data-nav-id={item.id}
               aria-current={isActive ? "page" : undefined}
-              onClick={() => {
-                flushAutoSave();
-                setView(item.id);
+              onClick={async () => {
+                if (await flushAutoSave()) setView(item.id);
               }}
               className="relative z-10 flex items-center gap-3 w-full rounded-xl px-3 py-2.5 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
               style={{

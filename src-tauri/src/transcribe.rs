@@ -134,6 +134,26 @@ impl<'a> AudioInput<'a> {
         };
         Ok(Self { data, file_name, mime })
     }
+
+    fn wav_duration_secs(self) -> Option<f64> {
+        if self.mime != "audio/wav" {
+            return None;
+        }
+        let reader = hound::WavReader::new(self.data).ok()?;
+        let rate = reader.spec().sample_rate;
+        // hound counts frames, so a stereo recording has the same duration as mono.
+        (rate > 0).then(|| f64::from(reader.duration()) / f64::from(rate))
+    }
+
+    fn request_timeout(self, configured_secs: u64) -> Duration {
+        // Compressed imports have no fixed byte rate. Keep the configured timeout
+        // (and the existing 15 s floor) whenever the duration is unknown.
+        let duration = self.wav_duration_secs();
+        let dynamic_secs = (duration.unwrap_or_default() * 1.5) as u64;
+        let timeout_secs = configured_secs.max(15).max(dynamic_secs);
+        log::info!("Transcribe: audio_secs={duration:?}, timeout={timeout_secs}s, user_timeout={configured_secs}s");
+        Duration::from_secs(timeout_secs)
+    }
 }
 
 fn mimo_chunks(audio: AudioInput<'_>) -> Result<Vec<Cow<'_, [u8]>>> {
@@ -473,19 +493,6 @@ pub async fn transcribe_input(
     timeout_secs: u64,
     retry_count: u8,
 ) -> Result<String> {
-    // Dynamic timeout: scale with audio duration so long recordings do not
-    // time out. Formula: max(user_setting, max(15, duration_sec * 1.5)).
-    // WAV 16-bit mono at 16 kHz = 32 000 bytes/sec.
-    let audio_duration_secs = audio.data.len() as f64 / 32_000.0;
-    let dynamic_timeout = (audio_duration_secs * 1.5).max(15.0) as u64;
-    let timeout = Duration::from_secs(timeout_secs.max(dynamic_timeout));
-    log::info!(
-        "Transcribe: audio={:.1}s, dynamic_timeout={}s, user_timeout={}s",
-        audio_duration_secs,
-        dynamic_timeout,
-        timeout_secs
-    );
-
     let attempts = retry_count.saturating_add(1);
 
     if is_mimo_asr(model) {
@@ -496,15 +503,13 @@ pub async fn transcribe_input(
         let mut all_texts = Vec::new();
 
         for chunk_data in &chunks {
+            let chunk = AudioInput {
+                data: chunk_data,
+                ..audio
+            };
+            let timeout = chunk.request_timeout(timeout_secs);
             for attempt in 0..attempts {
-                let json_body = build_mimo_json(
-                    AudioInput {
-                        data: chunk_data,
-                        ..audio
-                    },
-                    model,
-                    language,
-                );
+                let json_body = build_mimo_json(chunk, model, language);
                 let response = client
                     .post(endpoint.clone())
                     .header("api-key", api_key)
@@ -550,6 +555,7 @@ pub async fn transcribe_input(
         }
     } else {
         let endpoint = transcription_endpoint(api_base_url)?;
+        let timeout = audio.request_timeout(timeout_secs);
         for attempt in 0..attempts {
             let form = build_form(audio, model, language, prompt)?;
             let response = client
@@ -594,6 +600,53 @@ pub async fn transcribe_input(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn silent_pcm(sample_rate: u32, channels: u16, seconds: u32) -> Vec<u8> {
+        let spec = hound::WavSpec {
+            channels,
+            sample_rate,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut buffer = std::io::Cursor::new(Vec::new());
+        let mut writer = hound::WavWriter::new(&mut buffer, spec).unwrap();
+        for _ in 0..sample_rate * seconds * u32::from(channels) {
+            writer.write_sample(0_i16).unwrap();
+        }
+        writer.finalize().unwrap();
+        buffer.into_inner()
+    }
+
+    #[test]
+    fn timeout_scales_with_wav_duration_across_sample_rates_and_channels() {
+        for (sample_rate, channels) in [(16_000, 1), (44_100, 1), (48_000, 1), (48_000, 2)] {
+            let wav = silent_pcm(sample_rate, channels, 60);
+            let audio = AudioInput::wav(&wav);
+            assert_eq!(audio.request_timeout(30), Duration::from_secs(90));
+            assert_eq!(audio.request_timeout(120), Duration::from_secs(120));
+        }
+    }
+
+    #[test]
+    fn mimo_timeout_uses_the_duration_of_each_request() {
+        let wav = silent_pcm(48_000, 2, 40);
+        let chunks = mimo_chunks(AudioInput::wav(&wav)).unwrap();
+        let timeouts: Vec<_> = chunks
+            .iter()
+            .map(|chunk| AudioInput::wav(chunk).request_timeout(10).as_secs())
+            .collect();
+        assert_eq!(timeouts, [46, 15]);
+    }
+
+    #[test]
+    fn compressed_or_unreadable_audio_keeps_configured_timeout_and_floor() {
+        let bytes = vec![0; 2_000_000];
+        for filename in ["clip.mp3", "clip.m4a", "broken.wav"] {
+            let audio = AudioInput::from_file(&bytes, filename).unwrap();
+            assert_eq!(audio.request_timeout(45), Duration::from_secs(45));
+            assert_eq!(audio.request_timeout(10), Duration::from_secs(15));
+        }
+    }
 
     #[test]
     fn cloud_import_preserves_audio_format_and_mimo_checks_supported_types() {

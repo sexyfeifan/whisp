@@ -350,6 +350,14 @@ function Overlay() {
         <div className="orb-row">
           <ThinkingOrb state="composing" size={64} speed={0.75} />
           <span className="orb-label">{fallbackMode ? STRINGS.fallback : STRINGS.transcribing}</span>
+          <button
+            type="button"
+            className="preview-btn preview-btn-discard"
+            title={manualControls ? STRINGS.cancel : `${STRINGS.cancel} (Esc)`}
+            onClick={() => void runRecordingAction("cancel_current_recording")}
+          >
+            {STRINGS.cancel}
+          </button>
         </div>
       ) : state === "silence-stopping" ? (
         <div className="orb-row">

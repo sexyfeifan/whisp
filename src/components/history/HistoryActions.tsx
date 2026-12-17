@@ -45,7 +45,12 @@ export function HistoryActions({
         aria-label={label} aria-expanded={open} onClick={() => setOpen(!open)}>
         <Ellipsis size={17} />
       </Button>
-      {open && <div className="history-actions-popover">{children(close)}</div>}
+      {open && (
+        // WebKit blurs the trigger before a menu button gets its click.
+        <div className="history-actions-popover" onMouseDown={(event) => event.preventDefault()}>
+          {children(close)}
+        </div>
+      )}
     </div>
   );
 }

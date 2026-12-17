@@ -1,8 +1,9 @@
 import { motion } from "framer-motion";
-import { ExternalLink, Download, Check, RefreshCw, AlertCircle } from "lucide-react";
+import { ExternalLink, Download, Check, RefreshCw } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { BrandMark } from "../components/BrandMark";
 import { Sidebar } from "../components/Sidebar";
+import { ReleaseLink, UpdateRecovery } from "../components/UpdateRecovery";
 import type { AppState } from "../hooks/useApp";
 import { viewVariants } from "../lib/constants";
 
@@ -48,7 +49,7 @@ export function AboutPage(app: AppState) {
           animate="animate"
           exit="exit"
           transition={{ type: "spring", stiffness: 300, damping: 30, mass: 0.8 }}
-          className="relative flex flex-col items-center justify-center h-full p-6 overflow-hidden" 
+          className="relative flex min-h-full flex-col items-center justify-center p-6"
         >
           <div className="flex flex-col items-center space-y-6 max-w-md w-full">
             {/* App Icon */}
@@ -147,13 +148,7 @@ export function AboutPage(app: AppState) {
                       </>
                     )}
                   </button>}
-                  <button
-                    type="button"
-                    className="flex items-center gap-2 text-sm underline"
-                    onClick={() => void openLink(updateInfo.releaseUrl)}
-                  >
-                    <ExternalLink size={14} /> {m.viewOnGitHub}
-                  </button>
+                  <ReleaseLink url={updateInfo.releaseUrl} label={m.viewOnGitHub} disabled={downloading} />
                 </motion.div>
               )}
 
@@ -169,26 +164,12 @@ export function AboutPage(app: AppState) {
                 </motion.div>
               )}
 
-              {updateStatus === "error" && (
-                <motion.div
-                  className="flex items-center gap-2"
-                  style={{ color: "hsl(var(--destructive))" }}
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                >
-                  <AlertCircle size={14} />
-                  <span className="text-sm">{m.updateError}</span>
-                </motion.div>
-              )}
+              <UpdateRecovery {...app} />
 
               {downloadMsg && !downloading && (
                 <motion.p
                   className="max-w-sm text-center text-xs leading-relaxed"
-                  style={{
-                    color: downloadMsg.startsWith(m.downloadFailed) || downloadMsg === m.noDownloadableAsset
-                      ? "hsl(var(--destructive))"
-                      : "hsl(var(--success))",
-                  }}
+                  style={{ color: "hsl(var(--success))" }}
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                 >

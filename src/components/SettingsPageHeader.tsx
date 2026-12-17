@@ -20,6 +20,7 @@ export function SettingsPageHeader({
       <Button
         variant="primary"
         size="sm"
+        disabled={savingSettings}
         onClick={onDone}
       >
         {savingSettings ? m.saving : m.done}

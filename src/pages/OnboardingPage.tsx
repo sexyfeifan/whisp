@@ -6,6 +6,7 @@ import { Input } from "../components/ui/input";
 import { FilterChip } from "../components/FilterChip";
 import { ModelGuide } from "../components/ModelGuide";
 import { ShortcutInput } from "../components/ShortcutInput";
+import { SettingsSaveError } from "../components/SettingsSaveError";
 import { BrandMark } from "../components/BrandMark";
 import { TranscriptionSourceControl } from "../components/TranscriptionSourceControl";
 import type { AppState } from "../hooks/useApp";
@@ -121,8 +122,8 @@ export function OnboardingPage(app: AppState) {
     }
   };
 
-  const handleSkip = () => {
-    setView("history");
+  const handleSkip = async () => {
+    if (await app.flushAutoSave()) setView("history");
   };
 
   return (
@@ -435,7 +436,8 @@ export function OnboardingPage(app: AppState) {
             )}
           </div>
 
-          {settingsFeedback && (
+          <SettingsSaveError {...app} />
+          {settingsFeedback && settingsFeedback.retry === undefined && (
             <motion.p
               initial={{ opacity: 0, y: 5 }}
               animate={{ opacity: 1, y: 0 }}

@@ -266,7 +266,7 @@ pub fn update_legacy_shortcut(
     )
 }
 
-/// Register Escape key handler (only while recording).
+/// Register Escape while capturing audio or waiting for transcription.
 pub fn register_escape(app_handle: &AppHandle) {
     if !supported() {
         return;
@@ -281,15 +281,12 @@ pub fn register_escape(app_handle: &AppHandle) {
         .on_shortcut(escape, move |_app, _shortcut, event| {
             if event.state == ShortcutState::Released {
                 log::info!("Escape triggered");
-                let h = handle.clone();
-                std::thread::spawn(move || {
-                    crate::cancel_recording(&h);
-                });
+                crate::cancel_recording(&handle);
             }
         });
 }
 
-/// Unregister Escape key handler (when recording stops).
+/// Release Escape before preview, delivery, or session cleanup.
 pub fn unregister_escape(app_handle: &AppHandle) {
     if !supported() {
         return;

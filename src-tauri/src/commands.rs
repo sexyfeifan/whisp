@@ -54,6 +54,7 @@ pub fn get_history_stats(history: State<'_, Arc<HistoryManager>>, start_of_day: 
 #[tauri::command]
 pub fn delete_history_entry(app: AppHandle, history: State<'_, Arc<HistoryManager>>, id: i64) -> Result<(), String> {
     history.delete_entry(id).map_err(|e| e.to_string())?;
+    crate::retry_audio::forget(&app, &[id]);
     crate::tray::rebuild_tray_menu(&app);
     Ok(())
 }
@@ -65,6 +66,7 @@ pub fn delete_history_entries(
     ids: Vec<i64>,
 ) -> Result<(), String> {
     history.delete_entries(&ids).map_err(|e| e.to_string())?;
+    crate::retry_audio::forget(&app, &ids);
     crate::tray::rebuild_tray_menu(&app);
     Ok(())
 }
@@ -72,6 +74,7 @@ pub fn delete_history_entries(
 #[tauri::command]
 pub fn clear_history(app: AppHandle, history: State<'_, Arc<HistoryManager>>) -> Result<(), String> {
     history.clear_all().map_err(|e| e.to_string())?;
+    crate::retry_audio::clear(&app);
     crate::tray::rebuild_tray_menu(&app);
     Ok(())
 }
@@ -86,27 +89,39 @@ pub fn search_fulltext(history: State<'_, Arc<HistoryManager>>, query: String) -
     history.search_fulltext(&query).map_err(|e| e.to_string())
 }
 
+#[derive(Serialize)]
+pub struct SettingsSnapshot {
+    #[serde(flatten)]
+    settings: AppSettings,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    startup_warning: Option<String>,
+}
+
 #[tauri::command]
-pub fn get_settings() -> AppSettings {
-    settings::get_settings()
+pub fn get_settings(app: AppHandle) -> SettingsSnapshot {
+    let settings = settings::get_settings();
+    let startup_warning = match app.autolaunch().is_enabled() {
+        Ok(actual) if actual == settings.launch_at_startup => None,
+        Ok(_) => Some(tr(
+            &settings.ui_language,
+            "登录启动设置与系统状态不一致。",
+            "The launch at login setting differs from the system setting.",
+            "ログイン時の起動設定がシステムの状態と一致しません。",
+            "로그인 시 실행 설정이 시스템 상태와 다릅니다.",
+        )),
+        Err(error) => Some(error.to_string()),
+    };
+    SettingsSnapshot {
+        settings,
+        startup_warning,
+    }
 }
 
 #[tauri::command]
 pub fn save_settings(app: AppHandle, settings: AppSettings) -> Result<(), String> {
-    log::info!("Settings saved");
     let old_settings = settings::get_settings();
-    settings::save_settings(&settings)?;
-
-    // Apply launch-at-startup if changed
-    if settings.launch_at_startup != old_settings.launch_at_startup {
-        let autolaunch = app.autolaunch();
-        if settings.launch_at_startup {
-            let _ = autolaunch.enable();
-        } else {
-            let _ = autolaunch.disable();
-        }
-    }
-
+    save_with_startup(&app, &old_settings, &settings, || settings::save_settings(&settings))?;
+    log::info!("Settings saved");
     Ok(())
 }
 
@@ -462,12 +477,69 @@ pub fn get_sync_status(history: State<'_, Arc<HistoryManager>>) -> Result<Option
 
 #[tauri::command]
 pub fn toggle_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
-    let autolaunch = app.autolaunch();
-    if enabled {
-        autolaunch.enable().map_err(|e| e.to_string())
-    } else {
-        autolaunch.disable().map_err(|e| e.to_string())
+    apply_startup(&app, enabled, || Ok(()))
+}
+
+fn save_with_startup<T>(
+    app: &AppHandle,
+    previous: &AppSettings,
+    next: &AppSettings,
+    save: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    if previous.launch_at_startup == next.launch_at_startup {
+        return save();
     }
+    apply_startup(app, next.launch_at_startup, save)
+}
+
+fn apply_startup<T>(app: &AppHandle, enabled: bool, save: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let autolaunch = app.autolaunch();
+    commit_startup(
+        enabled,
+        || autolaunch.is_enabled().map_err(|error| error.to_string()),
+        |value| {
+            let result = if value {
+                autolaunch.enable()
+            } else {
+                autolaunch.disable()
+            };
+            result.map_err(|error| error.to_string())
+        },
+        save,
+    )
+}
+
+fn commit_startup<T>(
+    enabled: bool,
+    read: impl Fn() -> Result<bool, String>,
+    set: impl Fn(bool) -> Result<(), String>,
+    save: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let previous = read().map_err(|error| format!("Could not check launch at login: {error}"))?;
+    if previous == enabled {
+        return save();
+    }
+    let apply = |value| {
+        set(value)?;
+        if read()? != value {
+            return Err("The system did not apply the change.".to_string());
+        }
+        Ok(())
+    };
+    // Even a failed platform call can have partially changed a login entry.
+    let result = apply(enabled)
+        .map_err(|error| format!("Could not change launch at login: {error}"))
+        .and_then(|()| save());
+    if let Err(error) = &result {
+        if read() != Ok(previous) {
+            if let Err(rollback) = apply(previous) {
+                let message = format!("{error} Could not restore launch at login: {rollback}");
+                log::error!("{message}");
+                return Err(message);
+            }
+        }
+    }
+    result
 }
 
 fn wav_duration_ms(wav_data: &[u8]) -> Option<i64> {
@@ -490,10 +562,13 @@ pub async fn retry_transcription(
         .get_entry_by_id(id)
         .map_err(|e| e.to_string())?
         .ok_or("Entry not found")?;
-    let audio_path = entry.audio_path.as_ref().ok_or("No audio file for this entry")?;
-
-    // Read WAV file
-    let wav_data = std::fs::read(audio_path).map_err(|e| e.to_string())?;
+    let (wav_data, audio_path) = match entry.audio_path.as_deref() {
+        Some(path) => (Arc::new(std::fs::read(path).map_err(|e| e.to_string())?), path),
+        None => (
+            crate::retry_audio::audio(&app, id).ok_or("Temporary recording is no longer available")?,
+            "recording.wav",
+        ),
+    };
 
     let settings = crate::settings::get_settings();
     if !settings.transcription_use_local_model && settings.api_key.is_empty() {
@@ -606,6 +681,7 @@ pub async fn retry_transcription(
         )
         .map_err(|e| e.to_string())?;
 
+    crate::retry_audio::forget(&app, &[id]);
     // A retry originates in History and has no verified editor target.
     if let Err(error) = app.clipboard().write_text(&display_text) {
         log::warn!("Retry result was saved but could not be copied: {error}");
@@ -1276,6 +1352,14 @@ pub fn import_settings_json(app: AppHandle, json: String) -> Result<String, Stri
 }
 
 fn save_imported_settings(
+    app: &AppHandle,
+    current: &AppSettings,
+    imported: &AppSettings,
+) -> Result<Option<String>, String> {
+    save_with_startup(app, current, imported, || import_with_shortcut(app, current, imported))
+}
+
+fn import_with_shortcut(
     app: &AppHandle,
     current: &AppSettings,
     imported: &AppSettings,
@@ -2049,10 +2133,8 @@ pub async fn stop_streaming_recording(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn cancel_current_recording(app: AppHandle) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || crate::cancel_recording(&app))
-        .await
-        .map_err(|error| error.to_string())
+pub fn cancel_current_recording(app: AppHandle) {
+    crate::cancel_recording(&app);
 }
 
 #[tauri::command]
@@ -2323,6 +2405,73 @@ pub fn open_permission_settings(permission: PermissionSettings) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn startup_failures_never_commit_and_partial_system_changes_are_reverted() {
+        for previous in [false, true] {
+            let state = Cell::new(previous);
+            let result: Result<(), String> = commit_startup(
+                !previous,
+                || Ok(state.get()),
+                |enabled| {
+                    state.set(enabled);
+                    if enabled != previous {
+                        return Err("denied".into());
+                    }
+                    Ok(())
+                },
+                || panic!("must not persist an unapplied preference"),
+            );
+            assert!(result.unwrap_err().contains("denied"));
+            assert_eq!(state.get(), previous);
+        }
+    }
+
+    #[test]
+    fn startup_uses_the_actual_system_setting_for_rollback_on_disk_failure() {
+        let state = Cell::new(false);
+        let result: Result<(), String> = commit_startup(
+            true,
+            || Ok(state.get()),
+            |enabled| {
+                state.set(enabled);
+                Ok(())
+            },
+            || {
+                assert!(state.get());
+                Err("disk full".into())
+            },
+        );
+        assert_eq!(result, Err("disk full".into()));
+        assert!(!state.get());
+
+        let saved = commit_startup(false, || Ok(false), |_| panic!("already disabled"), || Ok(42));
+        assert_eq!(saved, Ok(42));
+    }
+
+    #[test]
+    fn startup_checks_for_silent_platform_failures_and_reports_rollback_errors() {
+        let ignored: Result<(), String> =
+            commit_startup(true, || Ok(false), |_| Ok(()), || panic!("system ignored the change"));
+        assert!(ignored.unwrap_err().contains("did not apply"));
+
+        let state = Cell::new(false);
+        let result: Result<(), String> = commit_startup(
+            true,
+            || Ok(state.get()),
+            |enabled| {
+                if !enabled {
+                    return Err("denied".into());
+                }
+                state.set(true);
+                Ok(())
+            },
+            || Err("disk full".into()),
+        );
+        let message = result.unwrap_err();
+        assert!(message.contains("disk full") && message.contains("denied"));
+    }
 
     #[test]
     fn test_sanitize_csv_field_normal() {
