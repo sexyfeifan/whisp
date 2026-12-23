@@ -136,8 +136,8 @@ export function Sidebar({
           onClick={toggleCollapse}
           className="p-1.5 rounded-lg transition-colors hover:bg-[hsl(var(--sidebar-item-hover-bg))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
           style={{ color: "hsl(var(--stone))" }}
-          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          title={collapsed ? m.expandSidebar : m.collapseSidebar}
+          aria-label={collapsed ? m.expandSidebar : m.collapseSidebar}
         >
           {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
         </button>
@@ -148,7 +148,7 @@ export function Sidebar({
         ref={navRef}
         className="flex-1 px-3 space-y-1 relative"
         role="navigation"
-        aria-label="Main navigation"
+        aria-label={m.mainNavigation}
       >
         {/* Sliding active indicator */}
         <motion.div

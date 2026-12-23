@@ -132,8 +132,8 @@ function SettingsAppContent(app: AppState) {
           description={m.shortcutsPermissionsDesc}
         >
           <div>
-            <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.uiLanguage}</label>
-            <select value={settings.ui_language} onChange={(event) => updateSettings({ ui_language: event.target.value as UiLanguage })} className="w-full px-3 py-2 rounded-lg text-sm outline-none">
+            <label htmlFor="settings-ui-language" className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.uiLanguage}</label>
+            <select id="settings-ui-language" value={settings.ui_language} onChange={(event) => updateSettings({ ui_language: event.target.value as UiLanguage })} className="w-full px-3 py-2 rounded-lg text-sm outline-none">
               {uiLanguageOptions.map((option) => (<option key={option.value} value={option.value}>{option.label[uiLanguage]}</option>))}
             </select>
           </div>
@@ -266,7 +266,7 @@ function SettingsAppContent(app: AppState) {
               {updateInfo.releaseNotes && (
                 <details className="group">
                   <summary className="text-xs cursor-pointer" style={{ color: "hsl(var(--primary))" }}>{m.releaseNotes}</summary>
-                  <div className="mt-1.5 text-xs whitespace-pre-wrap leading-relaxed max-h-32 overflow-y-auto rounded-lg p-2.5" style={{ background: "hsl(var(--muted))", color: "hsl(var(--steel))" }}>{updateInfo.releaseNotes}</div>
+                  <div className="mt-1.5 text-xs whitespace-pre-wrap leading-relaxed max-h-32 overflow-y-auto rounded-lg p-2.5" style={{ background: "hsl(var(--surface))", color: "hsl(var(--steel))" }}>{updateInfo.releaseNotes}</div>
                 </details>
               )}
               <div className="flex flex-wrap gap-1.5">
@@ -370,6 +370,7 @@ function SettingsAppContent(app: AppState) {
                         {term}
                         <button
                           className="ml-1 p-0.5 rounded hover:bg-[hsl(var(--destructive) / 0.2)] transition-colors"
+                          aria-label={`${m.delete} ${term}`}
                           onClick={() => updateSettings({ vocabulary: settings.vocabulary.filter((_, idx) => idx !== i) })}
                         >
                           <X size={10} />

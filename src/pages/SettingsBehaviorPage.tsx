@@ -30,8 +30,8 @@ function SettingsBehaviorContent(app: AppState) {
             <p className="text-xs text-[hsl(var(--steel))]">{m.clipboardOnlySession}</p>
           )}
           <div>
-            <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.pasteDelay}</label>
-            <Input type="number" min={50} max={2000} step={50} value={settings.paste_delay_ms} onChange={(event) => updateSettings({ paste_delay_ms: Math.max(50, Number(event.target.value) || 50) })} />
+            <label htmlFor="settings-paste-delay" className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.pasteDelay}</label>
+            <Input id="settings-paste-delay" type="number" min={50} max={2000} step={50} value={settings.paste_delay_ms} onChange={(event) => updateSettings({ paste_delay_ms: Math.max(50, Number(event.target.value) || 50) })} />
           </div>
           <ToggleRow label={m.saveAudioFiles} description={m.saveAudioFilesDesc} value={settings.save_audio_files} onChange={(value) => updateSettings({ save_audio_files: value })} />
           <ToggleRow label={m.soundEffects} description={m.soundEffectsDesc} value={settings.sound_enabled} onChange={(value) => updateSettings({ sound_enabled: value })} />

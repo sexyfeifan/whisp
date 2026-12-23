@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { Mic } from "lucide-react";
+import { Captions, Mic } from "lucide-react";
 import { Input } from "../components/ui/input";
 import { ToggleRow } from "../components/ToggleRow";
 import { SettingsSection } from "../components/SettingsSection";
@@ -27,10 +27,11 @@ function SettingsRecordingContent(app: AppState) {
         >
           <TranscriptionSourceControl settings={settings} persistSettings={persistSettings} m={m} />
           <div>
-            <label className="block text-[13px] font-normal mb-1" style={{ color: "hsl(var(--steel))" }}>{m.silenceTimeout}</label>
+            <label htmlFor="settings-silence-timeout" className="block text-[13px] font-normal mb-1" style={{ color: "hsl(var(--steel))" }}>{m.silenceTimeout}</label>
             <p className="text-[11px] mb-2" style={{ color: "hsl(var(--steel))" }}>{m.silenceTimeoutDesc}</p>
             <div className="flex items-center gap-3">
               <input
+                id="settings-silence-timeout"
                 type="range"
                 min={0}
                 max={120}
@@ -51,8 +52,8 @@ function SettingsRecordingContent(app: AppState) {
             onChange={(value) => updateSettings({ adaptive_silence_threshold: value })}
           />
           <div>
-            <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.silenceThreshold}</label>
-            <Input type="number" min={0} max={1} step={0.005} value={settings.silence_threshold} onChange={(event) => updateSettings({ silence_threshold: Math.min(1, Math.max(0, Number(event.target.value) || 0)) })} />
+            <label htmlFor="settings-silence-threshold" className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.silenceThreshold}</label>
+            <Input id="settings-silence-threshold" type="number" min={0} max={1} step={0.005} value={settings.silence_threshold} onChange={(event) => updateSettings({ silence_threshold: Math.min(1, Math.max(0, Number(event.target.value) || 0)) })} />
           </div>
           <div>
             <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.whisperPrompt}</label>
@@ -68,10 +69,10 @@ function SettingsRecordingContent(app: AppState) {
           {settings.streaming_enabled && (
             <>
               <div>
-                <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>
+                <label htmlFor="settings-streaming-chunk" className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>
                   {m.streamingChunkDuration ?? "Chunk Duration (seconds)"}
                 </label>
-                <Input type="number" min={1} max={30} step={1} value={settings.streaming_chunk_duration_secs} onChange={(event) => updateSettings({ streaming_chunk_duration_secs: Math.min(30, Math.max(1, Number(event.target.value) || 2)) })} />
+                <Input id="settings-streaming-chunk" type="number" min={1} max={30} step={1} value={settings.streaming_chunk_duration_secs} onChange={(event) => updateSettings({ streaming_chunk_duration_secs: Math.min(30, Math.max(1, Number(event.target.value) || 2)) })} />
               </div>
               {!settings.transcription_use_local_model && settings.streaming_use_local_model && (
                 <div className="space-y-1 text-xs">
@@ -84,11 +85,12 @@ function SettingsRecordingContent(app: AppState) {
             </>
           )}
           <div>
-            <label className="block text-xs mb-1" style={{ color: "hsl(var(--steel))" }}>
+            <label htmlFor="settings-audio-retention" className="block text-xs mb-1" style={{ color: "hsl(var(--steel))" }}>
               {m.audioRetentionLimit}
             </label>
             <p className="text-[11px] mb-1" style={{ color: "hsl(var(--steel))" }}>{m.audioRetentionLimitDesc}</p>
             <Input
+              id="settings-audio-retention"
               type="number"
               min={10}
               max={1000}
@@ -100,13 +102,14 @@ function SettingsRecordingContent(app: AppState) {
         </SettingsSection>
 
         <SettingsSection
-          icon={<span style={{ fontSize: 14 }}>🎬</span>}
+          icon={<Captions size={14} />}
           title={m.overlaySubtitleStyle ?? "Overlay Subtitle Style"}
           description={m.overlaySubtitleStyleDesc ?? "Choose the color style for real-time transcription text in the overlay."}
         >
           <div>
-            <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.overlaySubtitleStyle ?? "Overlay Subtitle Style"}</label>
+            <label htmlFor="settings-overlay-subtitle" className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.overlaySubtitleStyle ?? "Overlay Subtitle Style"}</label>
             <select
+              id="settings-overlay-subtitle"
               value={settings.overlay_subtitle_style}
               onChange={(e) => updateSettings({ overlay_subtitle_style: e.target.value })}
               className="w-full px-3 py-2 rounded-lg text-sm outline-none"

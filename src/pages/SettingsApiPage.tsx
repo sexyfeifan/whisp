@@ -138,8 +138,8 @@ function SettingsApiContent(app: AppState) {
             )}
           </div>
           <div>
-            <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.language}</label>
-            <select value={settings.language} onChange={(event) => updateSettings({ language: event.target.value })} className="w-full px-3 py-2 rounded-lg text-sm outline-none">
+            <label htmlFor="settings-api-language" className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.language}</label>
+            <select id="settings-api-language" value={settings.language} onChange={(event) => updateSettings({ language: event.target.value })} className="w-full px-3 py-2 rounded-lg text-sm outline-none">
               {["auto", "zh", "en", "ja", "ko", "es", "fr", "de"].map((language) => (
                 <option key={language} value={language}>{displaySpeechLanguage(language, uiLanguage)}</option>
               ))}
@@ -147,12 +147,12 @@ function SettingsApiContent(app: AppState) {
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.timeout}</label>
-              <Input type="number" min={10} max={300} value={settings.request_timeout_sec} onChange={(event) => updateSettings({ request_timeout_sec: Math.max(10, Number(event.target.value) || 10) })} />
+              <label htmlFor="settings-api-timeout" className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.timeout}</label>
+              <Input id="settings-api-timeout" type="number" min={10} max={300} value={settings.request_timeout_sec} onChange={(event) => updateSettings({ request_timeout_sec: Math.max(10, Number(event.target.value) || 10) })} />
             </div>
             <div>
-              <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.retryCount}</label>
-              <select value={settings.retry_count} onChange={(event) => updateSettings({ retry_count: Number(event.target.value) })} className="w-full px-3 py-2 rounded-lg text-sm outline-none">
+              <label htmlFor="settings-api-retry" className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.retryCount}</label>
+              <select id="settings-api-retry" value={settings.retry_count} onChange={(event) => updateSettings({ retry_count: Number(event.target.value) })} className="w-full px-3 py-2 rounded-lg text-sm outline-none">
                 <option value={0}>0</option><option value={1}>1</option><option value={2}>2</option><option value={3}>3</option>
               </select>
             </div>

@@ -5,13 +5,17 @@ interface SwitchProps {
   onCheckedChange: (checked: boolean) => void;
   disabled?: boolean;
   className?: string;
+  labelledBy?: string;
+  describedBy?: string;
 }
 
-function Switch({ checked, onCheckedChange, disabled, className }: SwitchProps) {
+function Switch({ checked, onCheckedChange, disabled, className, labelledBy, describedBy }: SwitchProps) {
   return (
     <button
       role="switch"
       aria-checked={checked}
+      aria-labelledby={labelledBy}
+      aria-describedby={describedBy}
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
       className={cn(

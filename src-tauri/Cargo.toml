@@ -1,12 +1,19 @@
 [package]
 name = "whisp"
-version = "0.0.4"
+version = "0.0.5"
 edition = "2021"
 license = "Apache-2.0"
 
 [lib]
 name = "whisp_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "whisp"
+path = "src/main.rs"
+# All tests live in the library target. Keep `cargo test` from building a
+# second, empty test harness for the thin Tauri entry point.
+test = false
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

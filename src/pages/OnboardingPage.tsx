@@ -18,58 +18,18 @@ const stepVariants = {
   exit: (direction: number) => ({ x: direction < 0 ? 200 : -200, opacity: 0 }),
 };
 
-/** Confetti-like burst particles for celebration */
-const confettiColors = ["#7c5bf5", "#22c55e", "#f59e0b", "#ec4899", "#06b6d4"];
-const confettiCount = 18;
-
 function CelebrationBurst({ reduced }: { reduced: boolean }) {
-  if (reduced) {
-    return (
-      <motion.div
-        initial={{ scale: 0 }}
-        animate={{ scale: 1 }}
-        transition={{ type: "spring", stiffness: 400, damping: 20 }}
-        className="flex items-center justify-center"
-      >
-        <span className="text-5xl">✅</span>
-      </motion.div>
-    );
-  }
-
   return (
-    <div className="relative w-full h-24 flex items-center justify-center overflow-visible">
-      <motion.div
-        initial={{ scale: 0, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        transition={{ type: "spring", stiffness: 300, damping: 15, delay: 0.1 }}
-      >
-        <Check size={48} style={{ color: "hsl(var(--success))" }} />
-      </motion.div>
-      {Array.from({ length: confettiCount }).map((_, i) => {
-        const angle = (360 / confettiCount) * i;
-        const distance = 60 + Math.random() * 40;
-        const rad = (angle * Math.PI) / 180;
-        return (
-          <motion.div
-            key={i}
-            className="absolute rounded-full"
-            style={{
-              width: 6 + Math.random() * 4,
-              height: 6 + Math.random() * 4,
-              background: confettiColors[i % confettiColors.length],
-            }}
-            initial={{ x: 0, y: 0, scale: 0, opacity: 1 }}
-            animate={{
-              x: Math.cos(rad) * distance,
-              y: Math.sin(rad) * distance,
-              scale: [0, 1.4, 0],
-              opacity: [0, 1, 0],
-            }}
-            transition={{ duration: 0.7, ease: "easeOut", delay: 0.05 * i }}
-          />
-        );
-      })}
-    </div>
+    <motion.div
+      initial={{ scale: reduced ? 1 : 0.85, opacity: 0 }}
+      animate={{ scale: 1, opacity: 1 }}
+      transition={reduced ? { duration: 0.01 } : { type: "spring", stiffness: 400, damping: 24 }}
+      className="flex h-16 w-16 items-center justify-center rounded-full"
+      style={{ background: "hsl(var(--success) / 0.12)" }}
+      aria-hidden="true"
+    >
+      <Check size={30} strokeWidth={1.5} style={{ color: "hsl(var(--success))" }} />
+    </motion.div>
   );
 }
 
@@ -210,7 +170,7 @@ export function OnboardingPage(app: AppState) {
                     }}
                     whileHover={{ scale: 1.1 }}
                     whileTap={{ scale: 0.95 }}
-                    animate={index === currentStep ? { boxShadow: "0 0 0 3px hsla(var(--primary), 0.2)" } : {}}
+                    animate={index === currentStep ? { boxShadow: "0 0 0 3px hsl(var(--primary) / 0.2)" } : {}}
                   >
                     {step.done ? <Check size={14} /> : index + 1}
                   </motion.div>
@@ -230,7 +190,7 @@ export function OnboardingPage(app: AppState) {
 
           {/* Step count text */}
           <p className="text-xs mb-6" style={{ color: "hsl(var(--stone))" }}>
-            {`Step ${currentStep + 1} of ${steps.length}`}
+            {m.onboardingStepOf.replace("{current}", String(currentStep + 1)).replace("{total}", String(steps.length))}
           </p>
 
           {/* Step content with spring animation */}
@@ -414,7 +374,7 @@ export function OnboardingPage(app: AppState) {
 
           {/* Navigation buttons */}
           <div className="flex items-center justify-between mt-6">
-            <Button variant="ghost" onClick={prevStep} disabled={currentStep === 0}>
+            <Button variant="ghost" onClick={prevStep} disabled={currentStep === 0} aria-label={currentStep > 0 ? steps[currentStep - 1].title : m.previousStep}>
               <ChevronLeft size={16} className="mr-1" />
               {currentStep > 0 ? steps[currentStep - 1].title : ""}
             </Button>
@@ -431,7 +391,12 @@ export function OnboardingPage(app: AppState) {
                 onClick={handleFinish}
                 disabled={!(local ? localReadyToFinish : canProceed) || savingSettings || celebrating}
               >
-                {savingSettings ? m.saving : celebrating ? "✓" : (local || apiKeyStatus === "ok" || apiKeyStatus === "warn") ? m.getStarted : m.saveAndContinue}
+                {savingSettings ? m.saving : celebrating ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Check size={16} aria-hidden="true" />
+                    {m.done}
+                  </span>
+                ) : (local || apiKeyStatus === "ok" || apiKeyStatus === "warn") ? m.getStarted : m.saveAndContinue}
               </Button>
             )}
           </div>

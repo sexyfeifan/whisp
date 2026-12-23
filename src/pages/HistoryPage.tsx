@@ -128,10 +128,10 @@ export function HistoryPage(app: AppState) {
         reader.readAsDataURL(file);
       });
       await transcribeFile(base64, fileName, polish);
-      setUploadStatus({ type: "success", message: `✓ "${fileName}" ${polish ? m.uploadTranscribedWithPolish : m.uploadTranscribed}` });
+      setUploadStatus({ type: "success", message: `"${fileName}" ${polish ? m.uploadTranscribedWithPolish : m.uploadTranscribed}` });
     } catch (e) {
       console.error("Transcription failed:", e);
-      setUploadStatus({ type: "error", message: `✕ "${fileName}" ${m.uploadFailed}: ${String(e).slice(0, 100)}` });
+      setUploadStatus({ type: "error", message: `"${fileName}" ${m.uploadFailed}: ${String(e).slice(0, 100)}` });
     }
     setTimeout(() => setUploadStatus(null), 5000);
   };
@@ -276,7 +276,14 @@ export function HistoryPage(app: AppState) {
               </div>
             </div>
           )}
-          {uploadStatus && <p data-tone={uploadStatus.type} role={uploadStatus.type === "error" ? "alert" : "status"}>{uploadStatus.message}</p>}
+          {uploadStatus && (
+            <p data-tone={uploadStatus.type} role={uploadStatus.type === "error" ? "alert" : "status"}>
+              {uploadStatus.type === "success"
+                ? <Check size={14} aria-hidden="true" />
+                : <AlertCircle size={14} aria-hidden="true" />}
+              {uploadStatus.message}
+            </p>
+          )}
           {errorMsg && <p data-tone="error" role="alert"><AlertCircle size={14} aria-hidden="true" />{errorMsg}</p>}
           {polishErrorMsg && <p data-tone="warning" role="alert"><AlertCircle size={14} aria-hidden="true" />{polishErrorMsg}</p>}
           {settingsFeedback && (

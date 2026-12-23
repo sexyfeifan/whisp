@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.0.5 (2026-12-24)
+
+- Labeled switches, selects, sliders and number fields across Settings and onboarding, and named icon-only buttons for screen readers.
+- Raised success/warning text contrast to WCAG AA in both light and dark themes, including the About links and update release notes.
+- Localized the onboarding step count, previous-step button and sidebar accessibility labels, and added the missing keyword, offline-model and restore-default strings.
+- Replaced decorative emoji with Lucide icons in onboarding, upload feedback, summary to-do items and overlay subtitle settings, and fixed the invalid focus ring on onboarding steps.
+- Updated compatible frontend dev dependencies to resolve npm audit advisories.
+
 ## v0.0.4 (2026-12-18)
 
 - Cancel a pending transcription with Escape before it saves or pastes a result. WAV request timeouts now use the actual audio duration.

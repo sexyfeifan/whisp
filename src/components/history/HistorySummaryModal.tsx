@@ -1,5 +1,5 @@
 import { useEffect, useCallback } from "react";
-import { Sparkles, X, Loader2, AlertCircle } from "lucide-react";
+import { Sparkles, X, Loader2, AlertCircle, Square } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -102,7 +102,7 @@ export function HistorySummaryModal({ summaryModal, setSummaryModal, m }: Histor
                 <ul className="space-y-1">
                   {summaryModal.result.todos.map((item, i) => (
                     <li key={i} className="text-sm flex gap-2" style={{ color: "hsl(var(--ink))" }}>
-                      <span style={{ color: "hsl(var(--warning))" }}>☐</span>
+                      <Square size={14} strokeWidth={1.5} aria-hidden="true" className="mt-0.5 shrink-0" style={{ color: "hsl(var(--warning))" }} />
                       {item}
                     </li>
                   ))}
