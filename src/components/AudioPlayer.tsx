@@ -210,7 +210,7 @@ export function AudioPlayer({ audioPath, durationMs, autoPlay = false, playLabel
   if (!audioPath) return null;
 
   return (
-    <div className="flex flex-col gap-2 p-3 rounded-lg" style={{ background: "hsl(var(--canvas))" }}>
+    <div className="flex flex-col gap-2 p-4 rounded-lg" style={{ background: "hsl(var(--canvas))" }}>
       {/* Waveform visualization */}
       <div
         className="relative h-12 cursor-pointer group"
@@ -229,7 +229,7 @@ export function AudioPlayer({ audioPath, durationMs, autoPlay = false, playLabel
         />
         {/* Hover time tooltip */}
         <div className="absolute inset-x-0 -top-6 flex justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-          <span className="text-[10px] px-1.5 py-0.5 rounded" style={{ background: "hsl(var(--ink))", color: "white" }}>
+          <span className="text-[10px] px-2 py-1 rounded" style={{ background: "hsl(var(--ink))", color: "white" }}>
             {formatTime(hoverTime ?? currentTime)} / {formatTime(duration)}
           </span>
         </div>

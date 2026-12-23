@@ -30,7 +30,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
           },
           {
             "h-9 px-4 py-2 text-[14px] font-medium leading-[1.30]": size === "default",
-            "h-8 px-3 text-[13px] font-medium leading-[1.30]": size === "sm",
+            "h-8 px-4 text-[13px] font-medium leading-[1.30]": size === "sm",
             "h-11 px-6 text-[14px] font-medium leading-[1.30]": size === "lg",
             "h-9 w-9 p-0": size === "icon",
           },

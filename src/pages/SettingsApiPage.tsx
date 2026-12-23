@@ -52,7 +52,7 @@ function SettingsApiContent(app: AppState) {
           description={m.apiConfigurationDesc}
         >
           <div>
-            <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.endpointPresets}</label>
+            <label className="block text-[13px] font-normal mb-2" style={{ color: "hsl(var(--steel))" }}>{m.endpointPresets}</label>
             <div className="flex gap-2 flex-wrap">
               {endpointPresets.map((preset) => (
                 <FilterChip key={preset.value} active={settings.api_base_url === preset.value} label={preset.label} onClick={() => updateSettings({ api_base_url: preset.value })} />
@@ -62,7 +62,7 @@ function SettingsApiContent(app: AppState) {
               ))}
             </div>
             {/* Custom endpoints management */}
-            <div className="mt-3">
+            <div className="mt-4">
               <div className="flex items-center justify-between mb-2">
                 <label className="block text-[13px] font-normal" style={{ color: "hsl(var(--steel))" }}>{m.customEndpoints}</label>
                 <Button variant="ghost" size="sm" onClick={() => setShowAddEndpoint(!showAddEndpoint)}>
@@ -83,7 +83,7 @@ function SettingsApiContent(app: AppState) {
                     <div key={i} className="flex items-center gap-2 text-xs px-2 py-1 rounded" style={{ background: "hsl(var(--canvas))" }}>
                       <span className="font-medium" style={{ color: "hsl(var(--ink))" }}>{ep.label}</span>
                       <span className="flex-1 truncate" style={{ color: "hsl(var(--steel))" }}>{ep.url}</span>
-                      <button onClick={() => removeCustomEndpoint(i)} className="p-0.5 hover:opacity-70"><X size={12} style={{ color: "hsl(var(--destructive))" }} /></button>
+                      <button onClick={() => removeCustomEndpoint(i)} className="p-1 hover:opacity-70"><X size={12} style={{ color: "hsl(var(--destructive))" }} /></button>
                     </div>
                   ))}
                 </div>
@@ -93,11 +93,11 @@ function SettingsApiContent(app: AppState) {
             </div>
           </div>
           <div>
-            <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.apiBaseUrl}</label>
+            <label className="block text-[13px] font-normal mb-2" style={{ color: "hsl(var(--steel))" }}>{m.apiBaseUrl}</label>
             <Input type="text" value={settings.api_base_url} onChange={(event) => updateSettings({ api_base_url: event.target.value })} placeholder={defaultApiBaseUrl} />
           </div>
           <div>
-            <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.apiKey}</label>
+            <label className="block text-[13px] font-normal mb-2" style={{ color: "hsl(var(--steel))" }}>{m.apiKey}</label>
             <div className="relative">
               <Input type={showApiKey ? "text" : "password"} value={settings.api_key} onChange={(event) => updateSettings({ api_key: event.target.value })} placeholder="sk-..." className="pr-10" />
               <button
@@ -123,7 +123,7 @@ function SettingsApiContent(app: AppState) {
             )}
           </div>
           <div>
-            <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.model}</label>
+            <label className="block text-[13px] font-normal mb-2" style={{ color: "hsl(var(--steel))" }}>{m.model}</label>
             <Input list="settings-model-options" value={settings.model} onChange={(event) => updateSettings({ model: event.target.value })} placeholder="gpt-4o-transcribe" />
             <datalist id="settings-model-options">
               {suggestedModels.map((modelName) => (<option key={modelName} value={modelName} />))}
@@ -138,21 +138,21 @@ function SettingsApiContent(app: AppState) {
             )}
           </div>
           <div>
-            <label htmlFor="settings-api-language" className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.language}</label>
-            <select id="settings-api-language" value={settings.language} onChange={(event) => updateSettings({ language: event.target.value })} className="w-full px-3 py-2 rounded-lg text-sm outline-none">
+            <label htmlFor="settings-api-language" className="block text-[13px] font-normal mb-2" style={{ color: "hsl(var(--steel))" }}>{m.language}</label>
+            <select id="settings-api-language" value={settings.language} onChange={(event) => updateSettings({ language: event.target.value })} className="w-full px-4 py-2 rounded-lg text-sm outline-none">
               {["auto", "zh", "en", "ja", "ko", "es", "fr", "de"].map((language) => (
                 <option key={language} value={language}>{displaySpeechLanguage(language, uiLanguage)}</option>
               ))}
             </select>
           </div>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-3 gap-4">
             <div>
-              <label htmlFor="settings-api-timeout" className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.timeout}</label>
+              <label htmlFor="settings-api-timeout" className="block text-[13px] font-normal mb-2" style={{ color: "hsl(var(--steel))" }}>{m.timeout}</label>
               <Input id="settings-api-timeout" type="number" min={10} max={300} value={settings.request_timeout_sec} onChange={(event) => updateSettings({ request_timeout_sec: Math.max(10, Number(event.target.value) || 10) })} />
             </div>
             <div>
-              <label htmlFor="settings-api-retry" className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.retryCount}</label>
-              <select id="settings-api-retry" value={settings.retry_count} onChange={(event) => updateSettings({ retry_count: Number(event.target.value) })} className="w-full px-3 py-2 rounded-lg text-sm outline-none">
+              <label htmlFor="settings-api-retry" className="block text-[13px] font-normal mb-2" style={{ color: "hsl(var(--steel))" }}>{m.retryCount}</label>
+              <select id="settings-api-retry" value={settings.retry_count} onChange={(event) => updateSettings({ retry_count: Number(event.target.value) })} className="w-full px-4 py-2 rounded-lg text-sm outline-none">
                 <option value={0}>0</option><option value={1}>1</option><option value={2}>2</option><option value={3}>3</option>
               </select>
             </div>
@@ -164,7 +164,7 @@ function SettingsApiContent(app: AppState) {
           description={m.aiSummaryConfigDesc}
         >
           <div>
-            <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.endpointPresets}</label>
+            <label className="block text-[13px] font-normal mb-2" style={{ color: "hsl(var(--steel))" }}>{m.endpointPresets}</label>
             <div className="flex gap-2 flex-wrap">
               {summaryEndpointPresets.map((preset) => (
                 <FilterChip
@@ -177,11 +177,11 @@ function SettingsApiContent(app: AppState) {
             </div>
           </div>
           <div>
-            <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.summaryApiUrl}</label>
+            <label className="block text-[13px] font-normal mb-2" style={{ color: "hsl(var(--steel))" }}>{m.summaryApiUrl}</label>
             <Input type="text" value={settings.summary_api_base_url} onChange={(event) => updateSettings({ summary_api_base_url: event.target.value })} placeholder={settings.api_base_url || "https://api.openai.com/v1"} />
           </div>
           <div>
-            <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.summaryApiKey}</label>
+            <label className="block text-[13px] font-normal mb-2" style={{ color: "hsl(var(--steel))" }}>{m.summaryApiKey}</label>
             <div className="relative">
               <Input type={showSummaryApiKey ? "text" : "password"} value={settings.summary_api_key} onChange={(event) => updateSettings({ summary_api_key: event.target.value })} placeholder={m.summaryApiKey} className="pr-10" />
               <button
@@ -196,7 +196,7 @@ function SettingsApiContent(app: AppState) {
             </div>
           </div>
           <div>
-            <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.summaryModel}</label>
+            <label className="block text-[13px] font-normal mb-2" style={{ color: "hsl(var(--steel))" }}>{m.summaryModel}</label>
             <Input type="text" value={settings.summary_model} onChange={(event) => updateSettings({ summary_model: event.target.value })} placeholder="gpt-4o-mini" />
           </div>
         </SettingsSection>

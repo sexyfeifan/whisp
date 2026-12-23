@@ -29,7 +29,7 @@ function SettingsRecordingContent(app: AppState) {
           <div>
             <label htmlFor="settings-silence-timeout" className="block text-[13px] font-normal mb-1" style={{ color: "hsl(var(--steel))" }}>{m.silenceTimeout}</label>
             <p className="text-[11px] mb-2" style={{ color: "hsl(var(--steel))" }}>{m.silenceTimeoutDesc}</p>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-4">
               <input
                 id="settings-silence-timeout"
                 type="range"
@@ -52,12 +52,12 @@ function SettingsRecordingContent(app: AppState) {
             onChange={(value) => updateSettings({ adaptive_silence_threshold: value })}
           />
           <div>
-            <label htmlFor="settings-silence-threshold" className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.silenceThreshold}</label>
+            <label htmlFor="settings-silence-threshold" className="block text-[13px] font-normal mb-2" style={{ color: "hsl(var(--steel))" }}>{m.silenceThreshold}</label>
             <Input id="settings-silence-threshold" type="number" min={0} max={1} step={0.005} value={settings.silence_threshold} onChange={(event) => updateSettings({ silence_threshold: Math.min(1, Math.max(0, Number(event.target.value) || 0)) })} />
           </div>
           <div>
-            <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.whisperPrompt}</label>
-            <textarea value={settings.whisper_prompt} onChange={(event) => updateSettings({ whisper_prompt: event.target.value })} placeholder={m.whisperPromptPlaceholder} rows={3} className="w-full px-3 py-2 rounded-lg text-sm outline-none resize-none" />
+            <label className="block text-[13px] font-normal mb-2" style={{ color: "hsl(var(--steel))" }}>{m.whisperPrompt}</label>
+            <textarea value={settings.whisper_prompt} onChange={(event) => updateSettings({ whisper_prompt: event.target.value })} placeholder={m.whisperPromptPlaceholder} rows={3} className="w-full px-4 py-2 rounded-lg text-sm outline-none resize-none" />
           </div>
           <ToggleRow label={m.trimSilence} description={m.trimSilenceDesc} value={settings.trim_silence_enabled} onChange={(value) => updateSettings({ trim_silence_enabled: value })} />
           <ToggleRow
@@ -69,7 +69,7 @@ function SettingsRecordingContent(app: AppState) {
           {settings.streaming_enabled && (
             <>
               <div>
-                <label htmlFor="settings-streaming-chunk" className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>
+                <label htmlFor="settings-streaming-chunk" className="block text-[13px] font-normal mb-2" style={{ color: "hsl(var(--steel))" }}>
                   {m.streamingChunkDuration ?? "Chunk Duration (seconds)"}
                 </label>
                 <Input id="settings-streaming-chunk" type="number" min={1} max={30} step={1} value={settings.streaming_chunk_duration_secs} onChange={(event) => updateSettings({ streaming_chunk_duration_secs: Math.min(30, Math.max(1, Number(event.target.value) || 2)) })} />
@@ -107,12 +107,12 @@ function SettingsRecordingContent(app: AppState) {
           description={m.overlaySubtitleStyleDesc ?? "Choose the color style for real-time transcription text in the overlay."}
         >
           <div>
-            <label htmlFor="settings-overlay-subtitle" className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.overlaySubtitleStyle ?? "Overlay Subtitle Style"}</label>
+            <label htmlFor="settings-overlay-subtitle" className="block text-[13px] font-normal mb-2" style={{ color: "hsl(var(--steel))" }}>{m.overlaySubtitleStyle ?? "Overlay Subtitle Style"}</label>
             <select
               id="settings-overlay-subtitle"
               value={settings.overlay_subtitle_style}
               onChange={(e) => updateSettings({ overlay_subtitle_style: e.target.value })}
-              className="w-full px-3 py-2 rounded-lg text-sm outline-none"
+              className="w-full px-4 py-2 rounded-lg text-sm outline-none"
               style={{ background: "hsl(var(--surface))", color: "hsl(var(--ink))", border: "1px solid hsl(var(--hairline))" }}
             >
               <option value="white-black">{m.subtitleWhiteBlack ?? "White text, black border"}</option>

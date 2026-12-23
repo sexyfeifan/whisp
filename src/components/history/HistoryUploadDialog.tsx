@@ -32,7 +32,7 @@ export function HistoryUploadDialog({ uploadConfirm, setUploadConfirm, handleUpl
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center" role="dialog" aria-modal="true" aria-label={m.selectAudioFile ?? "Audio File Selected"} style={{ background: "rgba(0,0,0,0.5)" }} onClick={() => setUploadConfirm(null)}>
       <div className="max-w-sm w-full mx-4 rounded-xl shadow-2xl border p-6" style={{ background: "hsl(var(--card))", borderColor: "hsl(var(--hairline))" }} onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-2 mb-3">
+        <div className="flex items-center gap-2 mb-4">
           <Upload size={18} style={{ color: "hsl(var(--primary))" }} />
           <h2 className="text-lg font-semibold" style={{ color: "hsl(var(--ink))" }}>{m.selectAudioFile ?? "Audio File Selected"}</h2>
         </div>

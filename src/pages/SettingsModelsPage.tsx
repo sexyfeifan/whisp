@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { Box, Download, Trash2, RefreshCw, HardDrive, Info, Loader2, Star, Cpu } from "lucide-react";
+import { Box, Download, Trash2, RefreshCw, HardDrive, Info, Loader2, Star, Cpu, Brain, Package, Globe, Puzzle } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Button } from "../components/ui/button";
@@ -171,7 +171,7 @@ function SettingsModelsContent(app: AppState) {
       </div>
 
       {feedback && (
-        <div className="mb-4 p-3 rounded-lg text-xs" style={{
+        <div className="mb-4 p-4 rounded-lg text-xs" style={{
           background: feedback.tone === "success" ? "hsl(var(--success) / 0.1)" : "hsl(var(--destructive) / 0.1)",
           color: feedback.tone === "success" ? "hsl(var(--success))" : "hsl(var(--destructive))",
         }}>
@@ -181,9 +181,9 @@ function SettingsModelsContent(app: AppState) {
 
       <div className="space-y-6">
         {/* Offline model usage explanation */}
-        <div className="rounded-lg p-4" style={{ border: "1px solid hsl(var(--hairline))" }}>
+        <div className="rounded-lg p-4" style={{ background: "hsl(var(--surface))" }}>
           <div className="flex items-start gap-2">
-            <Info size={16} className="mt-0.5 shrink-0" style={{ color: "hsl(var(--steel))" }} />
+            <Info size={16} className="mt-1 shrink-0" style={{ color: "hsl(var(--steel))" }} />
             <div>
               <p className="text-sm font-medium" style={{ color: "hsl(var(--ink))" }}>{m.offlineModelsTitle ?? "离线语音识别模型"}</p>
               <p className="text-xs mt-1" style={{ color: "hsl(var(--steel))" }}>
@@ -193,7 +193,7 @@ function SettingsModelsContent(app: AppState) {
           </div>
         </div>
         {/* Total disk usage */}
-        <div className="flex items-center gap-3 p-4 rounded-lg" style={{ border: "1px solid hsl(var(--hairline))" }}>
+        <div className="flex items-center gap-4 p-4 rounded-lg" style={{ background: "hsl(var(--surface))" }}>
           <HardDrive size={18} style={{ color: "hsl(var(--steel))" }} />
           <div>
             <div className="text-xs" style={{ color: "hsl(var(--steel))" }}>{m.totalDiskUsage}</div>
@@ -205,9 +205,9 @@ function SettingsModelsContent(app: AppState) {
 
         {/* Model Recommendation */}
         {recommendation && (
-          <div className="rounded-lg p-4" style={{ border: "1px solid hsl(var(--primary) / 0.3)", background: "hsl(var(--primary) / 0.05)" }}>
+          <div className="rounded-lg p-4" style={{ background: "hsl(var(--primary) / 0.05)" }}>
             <div className="flex items-start gap-2">
-              <Cpu size={16} className="mt-0.5 shrink-0" style={{ color: "hsl(var(--primary))" }} />
+              <Cpu size={16} className="mt-1 shrink-0" style={{ color: "hsl(var(--primary))" }} />
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium" style={{ color: "hsl(var(--ink))" }}>
                   {m.recommendedModel ?? "Recommended Model"}:{" "}
@@ -219,8 +219,9 @@ function SettingsModelsContent(app: AppState) {
                   {recommendation.reason}
                 </p>
                 {recommendation.total_memory_bytes > 0 && (
-                  <p className="text-[10px] mt-1" style={{ color: "hsl(var(--muted))" }}>
-                    🧠 {formatBytes(recommendation.total_memory_bytes)} RAM
+                  <p className="flex items-center gap-1 text-[10px] mt-1" style={{ color: "hsl(var(--steel))" }}>
+                    <Brain size={12} aria-hidden="true" />
+                    {formatBytes(recommendation.total_memory_bytes)} RAM
                   </p>
                 )}
               </div>
@@ -243,7 +244,7 @@ function SettingsModelsContent(app: AppState) {
                 return (
                 <div
                   key={model.name}
-                  className="flex items-start justify-between p-3 rounded-lg"
+                  className="flex items-start justify-between p-4 rounded-lg"
                   style={{ background: "hsl(var(--surface))" }}
                 >
                   <div className="flex-1 min-w-0">
@@ -251,21 +252,24 @@ function SettingsModelsContent(app: AppState) {
                       {model.name}
                     </div>
                     {known && (
-                      <div className="text-[11px] mt-0.5" style={{ color: "hsl(var(--steel))" }}>
+                      <div className="text-[11px] mt-1" style={{ color: "hsl(var(--steel))" }}>
                         {known.description}
                       </div>
                     )}
-                    <div className="flex gap-3 mt-1">
-                      <span className="text-[10px]" style={{ color: "hsl(var(--muted))" }}>
-                        📦 {formatBytes(model.size_bytes)}
+                    <div className="flex gap-4 mt-1">
+                      <span className="inline-flex items-center gap-1 text-[10px]" style={{ color: "hsl(var(--steel))" }}>
+                        <Package size={12} aria-hidden="true" />
+                        {formatBytes(model.size_bytes)}
                       </span>
                       {known && (
                         <>
-                          <span className="text-[10px]" style={{ color: "hsl(var(--muted))" }}>
-                            🌐 {known.languages}
+                          <span className="inline-flex items-center gap-1 text-[10px]" style={{ color: "hsl(var(--steel))" }}>
+                            <Globe size={12} aria-hidden="true" />
+                            {known.languages}
                           </span>
-                          <span className="text-[10px]" style={{ color: "hsl(var(--muted))" }}>
-                            🧩 {known.params}
+                          <span className="inline-flex items-center gap-1 text-[10px]" style={{ color: "hsl(var(--steel))" }}>
+                            <Puzzle size={12} aria-hidden="true" />
+                            {known.params}
                           </span>
                         </>
                       )}
@@ -302,33 +306,36 @@ function SettingsModelsContent(app: AppState) {
               {notDownloaded.map((model) => (
                 <div
                   key={model.name}
-                  className="flex items-start justify-between p-3 rounded-lg"
+                  className="flex items-start justify-between p-4 rounded-lg"
                   style={{ background: "hsl(var(--surface))" }}
                 >
-                  <div className="flex-1 min-w-0 mr-3">
+                  <div className="flex-1 min-w-0 mr-4">
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-medium truncate" style={{ color: "hsl(var(--ink))" }}>
                         {model.name}
                       </span>
                       {recommendation && model.name === recommendation.recommended && (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0" style={{ background: "hsl(var(--primary) / 0.1)", color: "hsl(var(--primary))" }}>
+                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-medium shrink-0" style={{ background: "hsl(var(--primary) / 0.1)", color: "hsl(var(--primary))" }}>
                           <Star size={10} />
                           {m.recommended ?? "Recommended"}
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] mt-0.5" style={{ color: "hsl(var(--steel))" }}>
+                    <div className="text-[11px] mt-1" style={{ color: "hsl(var(--steel))" }}>
                       {model.description}
                     </div>
-                    <div className="flex gap-3 mt-1">
-                      <span className="text-[10px]" style={{ color: "hsl(var(--muted))" }}>
-                        📦 {formatBytes(model.size_bytes)}
+                    <div className="flex gap-4 mt-1">
+                      <span className="inline-flex items-center gap-1 text-[10px]" style={{ color: "hsl(var(--steel))" }}>
+                        <Package size={12} aria-hidden="true" />
+                        {formatBytes(model.size_bytes)}
                       </span>
-                      <span className="text-[10px]" style={{ color: "hsl(var(--muted))" }}>
-                        🧩 {model.params}
+                      <span className="inline-flex items-center gap-1 text-[10px]" style={{ color: "hsl(var(--steel))" }}>
+                        <Puzzle size={12} aria-hidden="true" />
+                        {model.params}
                       </span>
-                      <span className="text-[10px]" style={{ color: "hsl(var(--muted))" }}>
-                        🌐 {model.languages}
+                      <span className="inline-flex items-center gap-1 text-[10px]" style={{ color: "hsl(var(--steel))" }}>
+                        <Globe size={12} aria-hidden="true" />
+                        {model.languages}
                       </span>
                     </div>
                   </div>
@@ -358,7 +365,7 @@ function SettingsModelsContent(app: AppState) {
                           </div>
                         </div>
                       ) : (
-                        <div className="flex items-center gap-1.5 justify-end">
+                        <div className="flex items-center gap-2 justify-end">
                           <Loader2 size={12} className="animate-spin" style={{ color: "hsl(var(--primary))" }} />
                           <span className="text-xs" style={{ color: "hsl(var(--steel))" }}>{m.downloadingModel}</span>
                         </div>

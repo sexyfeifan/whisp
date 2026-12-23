@@ -108,20 +108,20 @@ export function HistoryReader({
         )}
         <div className="history-entry-actions">
           {failed && entry.audio_path && (
-            <Button type="button" variant="secondary" size="sm" className="gap-1.5" disabled={retrying !== null}
+            <Button type="button" variant="secondary" size="sm" className="gap-2" disabled={retrying !== null}
               onClick={() => void retryEntry(entry.id)}>
               {retrying === entry.id ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
               {m.retry}
             </Button>
           )}
           {entry.audio_path && (
-            <Button type="button" variant="secondary" size="sm" className="gap-1.5" aria-expanded={audioOpen}
+            <Button type="button" variant="secondary" size="sm" className="gap-2" aria-expanded={audioOpen}
               aria-controls={audioOpen ? audioRegionId : undefined} onClick={() => setAudioOpen(!audioOpen)}>
               <Headphones size={15} aria-hidden="true" /> {labels.listen}
             </Button>
           )}
           <Button type="button" variant={failed ? "secondary" : "primary"} size="sm"
-            className="history-copy gap-1.5" onClick={() => void copyText(failed ? errorText : activeText, entry.id)}>
+            className="history-copy gap-2" onClick={() => void copyText(failed ? errorText : activeText, entry.id)}>
             {copied === entry.id ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
             <span aria-live="polite">{copied === entry.id ? m.copied : failed ? m.copyError : m.copy}</span>
           </Button>

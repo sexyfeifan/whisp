@@ -102,8 +102,8 @@ export function SettingsPage(app: AppState) {
       />
       <div className="flex-1 flex flex-col overflow-hidden">
         {/* Progressive settings navigation: everyday controls first, specialist controls on demand. */}
-        <div className="border-b px-6 pt-4 pb-3" style={{ borderColor: "hsl(var(--hairline))" }}>
-          <div className="flex items-center gap-3">
+        <div className="border-b px-6 pt-4 pb-4" style={{ borderColor: "hsl(var(--hairline))" }}>
+          <div className="flex items-center gap-4">
             <div
               className="flex items-center gap-1 rounded-xl p-1"
               style={{ background: "hsl(var(--surface))", border: "1px solid hsl(var(--hairline-soft))" }}
@@ -112,7 +112,7 @@ export function SettingsPage(app: AppState) {
                 <button
                   key={group.id}
                   onClick={() => selectGroup(group.id)}
-                  className={`relative flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-semibold rounded-lg transition-colors duration-200 ${
+                  className={`relative flex items-center gap-2 px-4 py-2 text-[12px] font-semibold rounded-lg transition-colors duration-200 ${
                     settingsGroup === group.id
                       ? "text-[hsl(var(--primary))]"
                       : "text-[hsl(var(--steel))] hover:text-[hsl(var(--ink))]"
@@ -126,7 +126,7 @@ export function SettingsPage(app: AppState) {
                       transition={{ type: "spring", stiffness: 420, damping: 32 }}
                     />
                   )}
-                  <span className="relative z-10 flex items-center gap-1.5">
+                  <span className="relative z-10 flex items-center gap-2">
                     {group.icon}
                     {group.label}
                   </span>
@@ -144,7 +144,7 @@ export function SettingsPage(app: AppState) {
                     void flushAutoSave();
                     setSettingsTab(tab.id);
                   }}
-                  className={`relative flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium rounded-lg transition-colors duration-200 z-10 ${
+                  className={`relative flex items-center gap-2 px-4 py-2 text-[13px] font-medium rounded-lg transition-colors duration-200 z-10 ${
                     settingsTab === tab.id
                       ? "text-[hsl(var(--primary))]"
                       : "text-[hsl(var(--steel))] hover:text-[hsl(var(--ink))]"
@@ -161,7 +161,7 @@ export function SettingsPage(app: AppState) {
                       transition={{ type: "spring", stiffness: 400, damping: 30 }}
                     />
                   )}
-                  <span className="relative z-10 flex items-center gap-1.5">
+                  <span className="relative z-10 flex items-center gap-2">
                     {tab.icon}
                     {tab.label}
                   </span>
@@ -173,7 +173,7 @@ export function SettingsPage(app: AppState) {
             <div className="ml-auto flex items-center gap-1">
               <button
                 onClick={async () => { if (await flushAutoSave()) setView("diagnostics"); }}
-                className="flex items-center gap-1 px-2 py-1.5 text-[11px] rounded transition-colors hover:bg-[hsl(var(--surface))]"
+                className="flex items-center gap-1 px-2 py-2 text-[11px] rounded transition-colors hover:bg-[hsl(var(--surface))]"
                 style={{ color: "hsl(var(--stone))" }}
               >
                 <Terminal size={12} />
@@ -181,7 +181,7 @@ export function SettingsPage(app: AppState) {
               </button>
               <button
                 onClick={async () => { if (await flushAutoSave()) setView("about"); }}
-                className="flex items-center gap-1 px-2 py-1.5 text-[11px] rounded transition-colors hover:bg-[hsl(var(--surface))]"
+                className="flex items-center gap-1 px-2 py-2 text-[11px] rounded transition-colors hover:bg-[hsl(var(--surface))]"
                 style={{ color: "hsl(var(--stone))" }}
               >
                 <Info size={12} />

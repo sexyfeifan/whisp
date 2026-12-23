@@ -264,7 +264,7 @@ export function HistoryPage(app: AppState) {
             <div className="flex flex-wrap items-center gap-2">
               <p className="flex-1 basis-56" role="status">{m.temporaryRetryHint}</p>
               <div className="flex items-center gap-1">
-                <Button type="button" size="sm" variant="secondary" className="gap-1.5"
+                <Button type="button" size="sm" variant="secondary" className="gap-2"
                   disabled={retrying !== null} onClick={() => void retryEntry(retryableId).finally(refreshRetryableRecording)}>
                   {retrying === retryableId && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
                   {m.retry}
@@ -439,7 +439,7 @@ export function HistoryPage(app: AppState) {
 
         {activeEntry && (
           <article ref={readerRef} className="history-reader" aria-labelledby="history-reader-title">
-            <Button ref={backRef} type="button" variant="ghost" size="sm" className="history-reader-back gap-1.5"
+            <Button ref={backRef} type="button" variant="ghost" size="sm" className="history-reader-back gap-2"
               onClick={() => { setOpenOnNarrow(false); setOpenAudioId(null); focusActiveRow(); }}>
               <ArrowLeft size={15} aria-hidden="true" />{labels.back}
             </Button>
@@ -476,7 +476,7 @@ export function HistoryPage(app: AppState) {
         <DialogContent>
           <DialogHeader><DialogTitle>{m.addToVocabulary}</DialogTitle></DialogHeader>
           <form onSubmit={(event) => { event.preventDefault(); void saveVocabularyTerm(); }}>
-            <label className="block space-y-1.5 text-sm">
+            <label className="block space-y-2 text-sm">
               <span>{m.vocabularyTerm}</span>
               <Input autoFocus value={vocabularyDraft ?? ""} maxLength={80} onChange={(event) => setVocabularyDraft(event.target.value)} />
             </label>

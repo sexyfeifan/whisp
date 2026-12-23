@@ -41,7 +41,7 @@ export function UpdateRecovery({ updateStatus, checkForUpdates, downloadAndInsta
 
   return (
     <>
-      <p role="alert" className="flex items-center gap-1.5 text-sm text-[hsl(var(--destructive))]">
+      <p role="alert" className="flex items-center gap-2 text-sm text-[hsl(var(--destructive))]">
         <AlertCircle size={14} /> {installing ? m.updateInstallError : m.updateError}
       </p>
       <div className="flex flex-wrap items-center gap-2">

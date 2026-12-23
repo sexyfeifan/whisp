@@ -85,7 +85,7 @@ export function AboutPage(app: AppState) {
 
             {/* Version with Update Check */}
             <motion.div
-              className="flex flex-col items-center space-y-3"
+              className="flex flex-col items-center space-y-4"
               initial={{ y: 10, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
               transition={{ delay: 0.2 }}
@@ -187,7 +187,7 @@ export function AboutPage(app: AppState) {
             >
               <button
                 onClick={() => openLink("https://github.com/sexyfeifan/Whisp")}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm transition-all duration-200 hover:scale-105"
+                className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm transition-all duration-200 hover:scale-105"
                 style={{
                   color: "hsl(var(--primary))",
                   background: "hsl(var(--surface))",
@@ -202,7 +202,7 @@ export function AboutPage(app: AppState) {
 
               <button
                 onClick={() => openLink("https://t.me/sexyfeifan")}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm transition-all duration-200 hover:scale-105"
+                className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm transition-all duration-200 hover:scale-105"
                 style={{
                   color: "hsl(var(--primary))",
                   background: "hsl(var(--surface))",

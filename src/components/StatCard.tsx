@@ -28,7 +28,7 @@ export function StatCard({
         borderColor: accentStyle ? accentStyle.border : undefined,
       }}
     >
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-4">
         <div
           className="w-9 h-9 rounded-lg flex items-center justify-center"
           style={{ color: `hsl(${tone})`, background: `hsl(${tone} / 0.12)` }}

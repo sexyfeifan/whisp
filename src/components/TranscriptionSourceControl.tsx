@@ -90,11 +90,11 @@ export function TranscriptionSourceControl({ settings, persistSettings, m, onLoc
     }
   };
 
-  const selectClass = "w-full rounded-lg px-3 py-2 text-sm bg-[hsl(var(--surface))] text-[hsl(var(--ink))] border border-[hsl(var(--hairline))]";
+  const selectClass = "w-full rounded-lg px-4 py-2 text-sm bg-[hsl(var(--surface))] text-[hsl(var(--ink))] border border-[hsl(var(--hairline))]";
 
   return (
-    <div className="space-y-3">
-      <label className="block space-y-1.5 text-sm">
+    <div className="space-y-4">
+      <label className="block space-y-2 text-sm">
         <span>{m.transcriptionSource}</span>
         <select
           value={local ? "local" : "cloud"}
@@ -111,7 +111,7 @@ export function TranscriptionSourceControl({ settings, persistSettings, m, onLoc
           <p className="text-xs text-[hsl(var(--steel))]">{m.localTranscriptionDesc}</p>
           {status?.supported === false && <p role="status" className="text-xs">{m.localTranscriptionUnavailable}</p>}
           {status?.selected_model_path && (
-            <label className="block space-y-1.5 text-sm">
+            <label className="block space-y-2 text-sm">
               <span>{m.model}</span>
               <select value={status.selected_model_path} onChange={(event) => void selectModel(event.target.value)} className={selectClass} disabled={savingSource}>
                 {status.installed.map((model) => <option key={model.path} value={model.path}>{model.name}</option>)}

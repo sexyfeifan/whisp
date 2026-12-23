@@ -59,7 +59,7 @@ function HistorySyncSettings({ settings, updateSettings, persistSettings, m }: A
 
   return (
     <SettingsSection icon={<FolderSync size={14} />} title={m.historySync} description={m.historySyncDescription}>
-      <label className="block space-y-1.5 text-sm">
+      <label className="block space-y-2 text-sm">
         <span>{m.historySyncDirectory}</span>
         <Input value={directory} disabled={working} placeholder="~/Dropbox/Whisp"
           onChange={(event) => {
@@ -68,7 +68,7 @@ function HistorySyncSettings({ settings, updateSettings, persistSettings, m }: A
             setStatus(null);
           }} />
       </label>
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-4">
         <Button variant="secondary" size="sm" disabled={working || !directory.trim()} onClick={() => void syncNow()}>
           {working ? m.historySyncWorking : m.historySyncNow}
         </Button>
@@ -132,13 +132,13 @@ function SettingsAppContent(app: AppState) {
           description={m.shortcutsPermissionsDesc}
         >
           <div>
-            <label htmlFor="settings-ui-language" className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.uiLanguage}</label>
-            <select id="settings-ui-language" value={settings.ui_language} onChange={(event) => updateSettings({ ui_language: event.target.value as UiLanguage })} className="w-full px-3 py-2 rounded-lg text-sm outline-none">
+            <label htmlFor="settings-ui-language" className="block text-[13px] font-normal mb-2" style={{ color: "hsl(var(--steel))" }}>{m.uiLanguage}</label>
+            <select id="settings-ui-language" value={settings.ui_language} onChange={(event) => updateSettings({ ui_language: event.target.value as UiLanguage })} className="w-full px-4 py-2 rounded-lg text-sm outline-none">
               {uiLanguageOptions.map((option) => (<option key={option.value} value={option.value}>{option.label[uiLanguage]}</option>))}
             </select>
           </div>
           <div>
-            <label className="block text-[13px] font-normal mb-1.5" style={{ color: "hsl(var(--steel))" }}>{m.shortcut}</label>
+            <label className="block text-[13px] font-normal mb-2" style={{ color: "hsl(var(--steel))" }}>{m.shortcut}</label>
             {app.globalShortcutsSupported ? (
               <ShortcutInput
                 shortcut={settings.shortcut}
@@ -156,8 +156,8 @@ function SettingsAppContent(app: AppState) {
               <p role="alert" className="text-xs mt-1" style={{ color: "hsl(var(--destructive))" }}>{m.shortcutConflict}: {shortcutConflictMsg}</p>
             )}
           </div>
-          <div className="space-y-3">
-            <div className="flex items-center justify-between p-3 rounded-lg" style={{ border: "1px solid hsl(var(--hairline))" }}>
+          <div className="space-y-4">
+            <div className="flex items-center justify-between p-4 rounded-lg" style={{ background: "hsl(var(--surface))" }}>
               <div className="flex items-center gap-2">
                 <span className="text-sm font-medium" style={{ color: "hsl(var(--ink))" }}>{m.microphone}</span>
                 <StatusIcon ok={microphoneOk} label={m.disabled} />
@@ -183,7 +183,7 @@ function SettingsAppContent(app: AppState) {
                 )}
               </div>
             </div>
-            <div className="flex items-center justify-between p-3 rounded-lg" style={{ border: "1px solid hsl(var(--hairline))" }}>
+            <div className="flex items-center justify-between p-4 rounded-lg" style={{ background: "hsl(var(--surface))" }}>
               <div className="flex items-center gap-2">
                 <span className="text-sm font-medium" style={{ color: "hsl(var(--ink))" }}>{m.accessibility}</span>
                 <StatusIcon ok={accessibilityOk} label={m.disabled} />
@@ -230,15 +230,15 @@ function SettingsAppContent(app: AppState) {
             onChange={(value) => void persistSettings({ launch_at_startup: value })}
           />
           {app.startupWarning && (
-            <div role="alert" className="flex items-center gap-3 text-xs text-[hsl(var(--destructive))]">
+            <div role="alert" className="flex items-center gap-4 text-xs text-[hsl(var(--destructive))]">
               <span className="flex-1">{app.startupWarning}</span>
               <Button size="sm" variant="secondary" disabled={savingSettings} onClick={app.retryStartup}>{m.retry}</Button>
             </div>
           )}
-          <div className="flex items-center justify-between p-3 rounded-lg" style={{ border: "1px solid hsl(var(--hairline))" }}>
+          <div className="flex items-center justify-between p-4 rounded-lg" style={{ background: "hsl(var(--surface))" }}>
             <div>
               <div className="text-sm font-medium" style={{ color: "hsl(var(--ink))" }}>{m.checkForUpdates}</div>
-              <div className="text-xs mt-0.5" style={{ color: "hsl(var(--steel))" }}>{appVersion ? `v${appVersion}` : ""}</div>
+              <div className="text-xs mt-1" style={{ color: "hsl(var(--steel))" }}>{appVersion ? `v${appVersion}` : ""}</div>
             </div>
             <Button
               variant="secondary"
@@ -250,7 +250,7 @@ function SettingsAppContent(app: AppState) {
             </Button>
           </div>
           {updateStatus === "latest" && (
-            <div className="flex items-center gap-1.5 text-xs" style={{ color: "hsl(var(--success))" }}>
+            <div className="flex items-center gap-2 text-xs" style={{ color: "hsl(var(--success))" }}>
               <Check size={14} /> {m.upToDate}
             </div>
           )}
@@ -266,10 +266,10 @@ function SettingsAppContent(app: AppState) {
               {updateInfo.releaseNotes && (
                 <details className="group">
                   <summary className="text-xs cursor-pointer" style={{ color: "hsl(var(--primary))" }}>{m.releaseNotes}</summary>
-                  <div className="mt-1.5 text-xs whitespace-pre-wrap leading-relaxed max-h-32 overflow-y-auto rounded-lg p-2.5" style={{ background: "hsl(var(--surface))", color: "hsl(var(--steel))" }}>{updateInfo.releaseNotes}</div>
+                  <div className="mt-2 text-xs whitespace-pre-wrap leading-relaxed max-h-32 overflow-y-auto rounded-lg p-2" style={{ background: "hsl(var(--surface))", color: "hsl(var(--steel))" }}>{updateInfo.releaseNotes}</div>
                 </details>
               )}
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-2">
                 {updateInfo.installInApp && <Button
                   variant="primary"
                   size="sm"
@@ -337,7 +337,7 @@ function SettingsAppContent(app: AppState) {
         <HistorySyncSettings {...app} />
 
         <SettingsSection icon={<FileText size={18} className="text-[hsl(var(--primary))]" />} title={m.vocabulary} description={m.vocabularyDesc}>
-          <div className="space-y-3">
+          <div className="space-y-4">
             <ToggleRow
               label={m.vocabularyEnabled}
               description={m.vocabularyEnabledDesc}
@@ -361,7 +361,7 @@ function SettingsAppContent(app: AppState) {
                     }}
                   />
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-2">
                   {settings.vocabulary.length === 0 ? (
                     <span className="text-xs" style={{ color: "hsl(var(--steel))" }}>—</span>
                   ) : (
@@ -369,7 +369,7 @@ function SettingsAppContent(app: AppState) {
                       <Badge key={i} variant="default" className="flex items-center gap-1 pr-1">
                         {term}
                         <button
-                          className="ml-1 p-0.5 rounded hover:bg-[hsl(var(--destructive) / 0.2)] transition-colors"
+                          className="ml-1 p-1 rounded hover:bg-[hsl(var(--destructive) / 0.2)] transition-colors"
                           aria-label={`${m.delete} ${term}`}
                           onClick={() => updateSettings({ vocabulary: settings.vocabulary.filter((_, idx) => idx !== i) })}
                         >

@@ -10,8 +10,8 @@
 .usage-content {
   max-inline-size: 920px;
   margin-inline: auto;
-  padding: 22px;
-  padding: clamp(18px, 3.8cqw, 34px);
+  padding: 24px;
+  padding: clamp(16px, 3.8cqw, 32px);
 }
 
 .usage-header {
@@ -19,7 +19,7 @@
   align-items: end;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px 20px;
+  gap: 16px 24px;
   margin-block-end: 20px;
 }
 
@@ -40,23 +40,23 @@
 }
 
 .usage-date-range {
-  margin-block-start: 7px;
+  margin-block-start: 8px;
 }
 
 .usage-periods {
   display: inline-flex;
   flex-wrap: wrap;
   max-inline-size: 100%;
-  gap: 3px;
-  padding: 3px;
+  gap: 4px;
+  padding: 4px;
   border: 1px solid hsl(var(--hairline));
   border-radius: 10px;
   background: hsl(var(--sidebar-bg));
 }
 
 .usage-periods button {
-  min-block-size: 31px;
-  padding-inline: 10px;
+  min-block-size: 32px;
+  padding-inline: 8px;
   border-radius: 6px;
   color: hsl(var(--slate));
   font-size: 12px;
@@ -84,14 +84,14 @@
 .usage-metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin-block-end: 14px;
-  padding: 14px 0;
+  margin-block-end: 16px;
+  padding: 16px 0;
 }
 
 .usage-metrics > div {
   min-inline-size: 0;
-  padding: 3px 14px;
-  padding: 3px clamp(14px, 2.7cqw, 22px);
+  padding: 4px 16px;
+  padding: 4px clamp(16px, 2.7cqw, 24px);
 }
 
 .usage-metrics > div + div {
@@ -111,12 +111,12 @@
 .usage-report {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
+  gap: 16px;
 }
 
 .usage-report section {
-  padding: 14px;
-  padding: clamp(14px, 2.7cqw, 22px);
+  padding: 16px;
+  padding: clamp(16px, 2.7cqw, 24px);
 }
 
 .usage-report h2 {
@@ -125,19 +125,19 @@
 }
 
 .usage-source-note {
-  margin-block-start: 2px;
+  margin-block-start: 4px;
 }
 
 .usage-origins {
-  margin-block-start: 9px;
+  margin-block-start: 8px;
 }
 
 .usage-origins > div {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
-  padding-block: 9px;
+  gap: 8px;
+  padding-block: 8px;
   font-size: 13px;
 }
 
@@ -157,7 +157,7 @@
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 8px;
-  margin-block-start: 18px;
+  margin-block-start: 16px;
 }
 
 .usage-chart-scale {
@@ -219,7 +219,7 @@
 .usage-chart-dates {
   position: relative;
   min-block-size: 18px;
-  margin-block-start: 6px;
+  margin-block-start: 8px;
   color: hsl(var(--steel));
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -245,15 +245,15 @@
 .usage-footnotes {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 22px;
-  padding: 12px 2px 0;
+  gap: 8px 24px;
+  padding: 16px 0 0;
 }
 
 .usage-footnotes > div {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 8px;
+  gap: 4px 8px;
 }
 
 .usage-footnotes dd {
@@ -271,7 +271,7 @@
 .usage-notice {
   display: grid;
   justify-items: start;
-  gap: 10px;
+  gap: 8px;
   padding: 20px;
 }
 
@@ -291,14 +291,14 @@
 @container (max-width: 410px) {
   .usage-metrics {
     grid-template-columns: minmax(0, 1fr);
-    padding: 4px 14px;
+    padding: 4px 16px;
   }
 
   .usage-metrics > div {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 8px 12px;
+    gap: 8px 16px;
     padding: 8px 0;
   }
 

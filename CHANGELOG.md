@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.0.6 (2026-12-24)
+
+- Trapped keyboard focus inside dialogs, associated dialogs with their titles, closed them with Escape, and restored focus to the opener.
+- Normalized Settings and onboarding spacing to an 8px rhythm, including labels, cards, controls and onboarding steps.
+- Tightened the neutral surface scale to a true grayscale while keeping the cobalt accent; removed nested card borders and inactive card hover lift.
+- Replaced the remaining model-management emoji with Lucide icons and improved metadata contrast.
+
 ## v0.0.5 (2026-12-24)
 
 - Labeled switches, selects, sliders and number fields across Settings and onboarding, and named icon-only buttons for screen readers.

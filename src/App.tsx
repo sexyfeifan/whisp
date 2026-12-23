@@ -61,7 +61,7 @@ function App() {
         </div>
         <div className="flex min-h-0 flex-1">
           <div className="hidden w-[27%] shrink-0 border-r border-[hsl(var(--sidebar-border))] bg-[hsl(var(--sidebar-bg))] p-4 sm:block">
-            <Skeleton className="mb-3 h-5 w-24" />
+            <Skeleton className="mb-4 h-5 w-24" />
             <Skeleton className="h-8 w-full" />
           </div>
           <div className="flex-1 space-y-4 p-6">

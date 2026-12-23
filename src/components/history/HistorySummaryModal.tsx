@@ -57,8 +57,8 @@ export function HistorySummaryModal({ summaryModal, setSummaryModal, m }: Histor
           </div>
         )}
         {summaryModal.error && (
-          <div className="px-3 py-2 rounded-lg text-xs whitespace-pre-wrap flex items-start gap-2" role="alert" style={{ background: "hsl(var(--destructive) / 0.1)", border: "1px solid hsl(var(--destructive) / 0.2)", color: "hsl(var(--destructive))" }}>
-            <AlertCircle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="px-4 py-2 rounded-lg text-xs whitespace-pre-wrap flex items-start gap-2" role="alert" style={{ background: "hsl(var(--destructive) / 0.1)", border: "1px solid hsl(var(--destructive) / 0.2)", color: "hsl(var(--destructive))" }}>
+            <AlertCircle size={14} className="shrink-0 mt-1" aria-hidden="true" />
             <span>{summaryModal.error}</span>
           </div>
         )}
@@ -71,7 +71,7 @@ export function HistorySummaryModal({ summaryModal, setSummaryModal, m }: Histor
             )}
             <div>
               <h3 className="text-sm font-medium mb-1" style={{ color: "hsl(var(--steel))" }}>{m.summaryOverview}</h3>
-              <div className="text-sm space-y-1.5 leading-relaxed" style={{ color: "hsl(var(--ink))" }}>
+              <div className="text-sm space-y-2 leading-relaxed" style={{ color: "hsl(var(--ink))" }}>
                 {summaryModal.result.summary.split('\n').map((line, i) => {
                   const trimmed = line.trim();
                   if (!trimmed) return <div key={i} className="h-1.5" />;
@@ -102,7 +102,7 @@ export function HistorySummaryModal({ summaryModal, setSummaryModal, m }: Histor
                 <ul className="space-y-1">
                   {summaryModal.result.todos.map((item, i) => (
                     <li key={i} className="text-sm flex gap-2" style={{ color: "hsl(var(--ink))" }}>
-                      <Square size={14} strokeWidth={1.5} aria-hidden="true" className="mt-0.5 shrink-0" style={{ color: "hsl(var(--warning))" }} />
+                      <Square size={14} strokeWidth={1.5} aria-hidden="true" className="mt-1 shrink-0" style={{ color: "hsl(var(--warning))" }} />
                       {item}
                     </li>
                   ))}

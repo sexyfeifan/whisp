@@ -137,7 +137,7 @@ export function OnboardingPage(app: AppState) {
             transition={{ type: "spring", stiffness: 300, damping: 25, mass: 0.8 }}
           >
             <motion.div
-              className="mb-3"
+              className="mb-4"
               initial={{ rotate: -10, scale: 0 }}
               animate={{ rotate: 0, scale: 1 }}
               transition={{ duration: 0.6, type: "spring", bounce: 0.4 }}
@@ -221,7 +221,7 @@ export function OnboardingPage(app: AppState) {
                   transition={{ type: "spring", stiffness: 300, damping: 25, mass: 0.8 }}
                   className="space-y-4"
                 >
-                  <div className="flex items-center gap-2 mb-3">
+                  <div className="flex items-center gap-2 mb-4">
                     <motion.div
                       className="w-8 h-8 rounded-full flex items-center justify-center"
                       style={{ background: "hsl(var(--primary))", color: "white" }}
@@ -291,13 +291,13 @@ export function OnboardingPage(app: AppState) {
                   transition={{ type: "spring", stiffness: 300, damping: 25, mass: 0.8 }}
                   className="space-y-4"
                 >
-                  <div className="flex items-center gap-2 mb-3">
+                  <div className="flex items-center gap-2 mb-4">
                     <motion.div className="w-8 h-8 rounded-full flex items-center justify-center" style={{ background: "hsl(var(--primary))", color: "white" }} initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", bounce: 0.5 }}>2</motion.div>
                     <span className="text-sm font-medium">{m.onboardingStep2}</span>
                     {microphoneOk && <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }}><Check size={14} style={{ color: "hsl(var(--success))" }} /></motion.div>}
                   </div>
                   {microphoneOk ? (
-                    <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="px-3 py-2 rounded-lg text-sm" style={{ background: "hsl(var(--canvas))", border: "1px solid hsl(var(--hairline))", color: "hsl(var(--success))" }}>{m.enabled}</motion.div>
+                    <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="px-4 py-2 rounded-lg text-sm" style={{ background: "hsl(var(--surface))", color: "hsl(var(--success))" }}>{m.enabled}</motion.div>
                   ) : (
                     <motion.div initial={{ y: 10, opacity: 0 }} animate={{ y: 0, opacity: 1 }}>
                       <Button variant="primary" className="w-full" onClick={handleEnableMicrophone}>{m.allowMicrophone}</Button>
@@ -317,15 +317,15 @@ export function OnboardingPage(app: AppState) {
                   transition={{ type: "spring", stiffness: 300, damping: 25, mass: 0.8 }}
                   className="space-y-4"
                 >
-                  <div className="flex items-center gap-2 mb-3">
+                  <div className="flex items-center gap-2 mb-4">
                     <motion.div className="w-8 h-8 rounded-full flex items-center justify-center" style={{ background: "hsl(var(--primary))", color: "white" }} initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", bounce: 0.5 }}>3</motion.div>
                     <span className="text-sm font-medium">{m.onboardingStep3}</span>
                     {accessibilityOk && <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }}><Check size={14} style={{ color: "hsl(var(--success))" }} /></motion.div>}
                   </div>
                   {accessibilityOk ? (
-                    <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="px-3 py-2 rounded-lg text-sm" style={{ background: "hsl(var(--canvas))", border: "1px solid hsl(var(--hairline))", color: "hsl(var(--success))" }}>{m.enabled}</motion.div>
+                    <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="px-4 py-2 rounded-lg text-sm" style={{ background: "hsl(var(--surface))", color: "hsl(var(--success))" }}>{m.enabled}</motion.div>
                   ) : (
-                    <motion.div initial={{ y: 10, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="space-y-3">
+                    <motion.div initial={{ y: 10, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="space-y-4">
                       {(!local || settings.auto_paste_enabled) && <Button variant="primary" className="w-full" onClick={handleEnableAccessibility}>{m.allowAccessibility}</Button>}
                       {local && <button type="button" onClick={() => updateSettings({ auto_paste_enabled: !settings.auto_paste_enabled })} className="text-sm text-[hsl(var(--primary))] hover:underline">
                         {settings.auto_paste_enabled ? m.useClipboardOnly : m.autoPaste}
@@ -346,7 +346,7 @@ export function OnboardingPage(app: AppState) {
                   transition={{ type: "spring", stiffness: 300, damping: 25, mass: 0.8 }}
                   className="space-y-4"
                 >
-                  <div className="flex items-center gap-2 mb-3">
+                  <div className="flex items-center gap-2 mb-4">
                     <motion.div className="w-8 h-8 rounded-full flex items-center justify-center" style={{ background: "hsl(var(--muted))", color: "hsl(var(--steel))" }} initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", bounce: 0.5 }}>4</motion.div>
                     <span className="text-sm font-medium">{m.onboardingStep4}</span>
                   </div>
@@ -387,12 +387,12 @@ export function OnboardingPage(app: AppState) {
             ) : (
               <Button
                 variant="primary"
-                className="py-2.5"
+                className="py-2"
                 onClick={handleFinish}
                 disabled={!(local ? localReadyToFinish : canProceed) || savingSettings || celebrating}
               >
                 {savingSettings ? m.saving : celebrating ? (
-                  <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-flex items-center gap-2">
                     <Check size={16} aria-hidden="true" />
                     {m.done}
                   </span>
@@ -406,7 +406,7 @@ export function OnboardingPage(app: AppState) {
             <motion.p
               initial={{ opacity: 0, y: 5 }}
               animate={{ opacity: 1, y: 0 }}
-              className="text-xs mt-3 text-center"
+              className="text-xs mt-4 text-center"
               style={{ color: settingsFeedback.tone === "success" ? "hsl(var(--success))" : "hsl(var(--destructive))" }}
             >
               {settingsFeedback.message}

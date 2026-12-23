@@ -115,7 +115,7 @@ export function Sidebar({
     >
       {/* Logo + Collapse toggle */}
       <div className="flex items-center justify-between px-4 pt-5 pb-4">
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
           <BrandMark size={24} />
           <AnimatePresence>
             {!collapsed && (
@@ -134,7 +134,7 @@ export function Sidebar({
         </div>
         <button
           onClick={toggleCollapse}
-          className="p-1.5 rounded-lg transition-colors hover:bg-[hsl(var(--sidebar-item-hover-bg))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
+          className="p-2 rounded-lg transition-colors hover:bg-[hsl(var(--sidebar-item-hover-bg))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
           style={{ color: "hsl(var(--stone))" }}
           title={collapsed ? m.expandSidebar : m.collapseSidebar}
           aria-label={collapsed ? m.expandSidebar : m.collapseSidebar}
@@ -146,7 +146,7 @@ export function Sidebar({
       {/* Navigation */}
       <nav
         ref={navRef}
-        className="flex-1 px-3 space-y-1 relative"
+        className="flex-1 px-4 space-y-1 relative"
         role="navigation"
         aria-label={m.mainNavigation}
       >
@@ -179,7 +179,7 @@ export function Sidebar({
               onClick={async () => {
                 if (await flushAutoSave()) setView(item.id);
               }}
-              className="relative z-10 flex items-center gap-3 w-full rounded-xl px-3 py-2.5 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
+              className="relative z-10 flex items-center gap-4 w-full rounded-xl px-4 py-2 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
               style={{
                 color: isActive
                   ? "hsl(var(--sidebar-text-active))"
@@ -208,17 +208,17 @@ export function Sidebar({
       </nav>
 
       {/* Bottom */}
-      <div className="px-3 pb-4 space-y-1.5">
+      <div className="px-4 pb-4 space-y-2">
         <div className="h-px mb-2" style={{ background: "hsl(var(--sidebar-border))" }} />
 
         {/* Dark mode toggle */}
         <div
-          className="flex items-center px-3"
+          className="flex items-center px-4"
           style={{ justifyContent: collapsed ? "center" : "flex-start" }}
         >
           <button
             onClick={() => setDarkMode(!darkMode)}
-            className="p-1.5 rounded-lg transition-colors hover:bg-[hsl(var(--sidebar-item-hover-bg))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
+            className="p-2 rounded-lg transition-colors hover:bg-[hsl(var(--sidebar-item-hover-bg))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
             style={{ color: "hsl(var(--sidebar-text))" }}
             title={darkMode ? (m.lightMode ?? "Light Mode") : (m.darkMode ?? "Dark Mode")}
             aria-label={darkMode ? (m.lightMode ?? "Light Mode") : (m.darkMode ?? "Dark Mode")}

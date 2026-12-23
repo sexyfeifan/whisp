@@ -40,7 +40,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         {toasts.map((t) => (
           <div
             key={t.id}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium shadow-lg text-white"
+            className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium shadow-lg text-white"
             role={t.variant === "error" ? "alert" : "status"}
             aria-live={t.variant === "error" ? "assertive" : "polite"}
             style={{
@@ -52,7 +52,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           >
             {icons[t.variant]}
             <span className="flex-1">{t.message}</span>
-            <button onClick={() => dismiss(t.id)} className="p-0.5 rounded hover:bg-white/20 transition-colors" aria-label="Dismiss">
+            <button onClick={() => dismiss(t.id)} className="p-1 rounded hover:bg-white/20 transition-colors" aria-label="Dismiss">
               <X size={12} />
             </button>
           </div>

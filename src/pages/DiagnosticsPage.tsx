@@ -193,7 +193,7 @@ export function DiagnosticsPage(app: AppState) {
                   <span className="text-sm" style={{ color: "hsl(var(--ink))" }}>{m.versionName}</span>
                   <span className="text-xs font-mono" style={{ color: "hsl(var(--steel))" }}>{appVersion ? `v${appVersion}` : "\u2014"}</span>
                 </div>
-                <div className="flex items-start justify-between gap-3 p-2 rounded-lg" style={{ background: "hsl(var(--surface))" }}>
+                <div className="flex items-start justify-between gap-4 p-2 rounded-lg" style={{ background: "hsl(var(--surface))" }}>
                   <span className="shrink-0 text-sm" style={{ color: "hsl(var(--ink))" }}>{m.dataDirectory}</span>
                   <span className="min-w-0 break-all text-right font-mono text-xs select-text" style={{ color: "hsl(var(--steel))" }}>
                     {diagnostics?.data_directory ?? "—"}
@@ -209,7 +209,7 @@ export function DiagnosticsPage(app: AppState) {
             </SettingsSection>
 
             <div className="mt-6">
-              <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center justify-between mb-4">
                 <h2 className="text-lg font-semibold" style={{ color: "hsl(var(--ink))" }}>{m.runLogs}</h2>
                 <div className="flex gap-2">
                   <Button variant="secondary" size="sm" onClick={copyAllLogs}>{m.copyAll}</Button>
@@ -233,9 +233,9 @@ export function DiagnosticsPage(app: AppState) {
                 {logs.length === 0 ? (
                   <div className="p-4 text-center" style={{ color: "hsl(var(--steel))" }}>{m.noLogs}</div>
                 ) : (
-                  <div className="p-2 space-y-0.5">
+                  <div className="p-2 space-y-1">
                     {logs.map((entry, idx) => (
-                      <div key={idx} className="flex gap-2 px-2 py-0.5 rounded hover:bg-black/5 group">
+                      <div key={idx} className="flex gap-2 px-2 py-1 rounded hover:bg-black/5 group">
                         <span className="shrink-0" style={{ color: "hsl(var(--steel))" }}>{entry.timestamp}</span>
                         <span className="shrink-0 font-semibold" style={{
                           color: entry.level === "ERROR" ? "hsl(var(--destructive))" : entry.level === "WARN" ? "hsl(var(--warning))" : "hsl(var(--primary))"

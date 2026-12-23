@@ -128,7 +128,7 @@ export function ShortcutInput({
       <button
         type="button"
         aria-busy={phase === "preparing" || phase === "saving"}
-        className="w-full px-3 py-2 rounded-lg text-sm text-center cursor-pointer"
+        className="w-full px-4 py-2 rounded-lg text-sm text-center cursor-pointer"
         style={{
           background: "hsl(var(--canvas))",
           border: capturing ? "1px solid hsl(var(--primary))" : error ? "1px solid hsl(var(--destructive))" : "1px solid hsl(var(--hairline))",
